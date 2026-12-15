@@ -950,6 +950,24 @@ class MainWindow(QMainWindow):
         self.decoded_browser.refresh()
         return True
 
+    def _mark_job_fresh(self, panel, job_mode: str) -> None:
+        """Fin de job : les lignes traitées et leurs résultats (ENCODED / DECODED) passent en jaune."""
+        if job_mode not in (MODE_ENCODE, MODE_DECODE) or not self._job_file_ids:
+            return
+        ids = {int(i) for i in self._job_file_ids}
+        done = [f for f in list_files(job_mode) if f.get("id") is not None and int(f["id"]) in ids
+                and f.get("state") == "done"]
+        if not done:
+            return
+        panel.mark_fresh_ids(int(f["id"]) for f in done)
+        outs = []
+        for f in done:
+            src = f.get("full_path") or str(Path(f.get("path", "")) / f.get("name", ""))
+            if (out := self._decoded_file(src, f.get("output_dir"))) is not None:
+                outs.append(out)
+        browser = self.decoded_browser if job_mode == MODE_DECODE else self.encoded_browser
+        browser.mark_fresh(outs)
+
     @staticmethod
     def _decoded_file(notice: str, output: str | None) -> Path | None:
         """Le fichier restauré d'une notice : output_dir est parfois le dossier, pas le fichier."""
@@ -1475,6 +1493,7 @@ class MainWindow(QMainWindow):
         panel.set_busy(False)
         panel.refresh()
         quiet = panel is self.decode_panel and self._paper_decode_finished()
+        self._mark_job_fresh(panel, job_mode)
         self.status_label.setText(tr("Prêt"))
         file_ids_done = list(self._job_file_ids)
         pnak_bytes = 0

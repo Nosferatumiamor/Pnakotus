@@ -1881,6 +1881,12 @@ class ModePanel(QWidget):
         self._queue_snapshot = None
         self.refresh()
 
+    def mark_fresh_ids(self, ids) -> None:
+        """Lignes tout juste traitées : même jaune que les fichiers fraîchement envoyés."""
+        self._fresh_ids.update(int(i) for i in ids)
+        self._queue_snapshot = None
+        self.refresh()
+
     def _unfresh_row(self, row: int) -> None:
         fid = self._row_file_id(row)
         if fid is not None and fid in self._fresh_ids:

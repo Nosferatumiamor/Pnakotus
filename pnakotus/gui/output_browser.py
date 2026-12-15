@@ -141,6 +141,8 @@ class OutputBrowser(QWidget):
         self.table.horizontalHeaderItem(C_DEL).setToolTip(tr("✕ : move the file to the recycle bin"))
         hdr.sectionClicked.connect(self._on_header_clicked)
         self.table.itemSelectionChanged.connect(self._sync_checks)
+        self._fresh: set[str] = set()     # fichiers tout juste produits : jaune jusqu'au premier clic
+        self.table.cellPressed.connect(self._unfresh_row)
         self.table.viewport().installEventFilter(self)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
@@ -419,6 +421,11 @@ class OutputBrowser(QWidget):
                 self.table.setItem(row, col, it)
         self.table.setSortingEnabled(True)
         self.table.sortItems(C_DATE, Qt.DescendingOrder)
+        self._fresh &= {str(p).lower() for p in files}
+        for r in range(self.table.rowCount()):
+            it = self.table.item(r, C_NAME)
+            if it is not None and str(it.data(Qt.UserRole)).lower() in self._fresh:
+                self._paint_row(r, True)
         for r in range(self.table.rowCount()):
             self.table.removeCellWidget(r, C_CHECK)
         if keep:   # garder la sélection à travers un rafraîchissement automatique
@@ -432,6 +439,24 @@ class OutputBrowser(QWidget):
         self._sync_checks()
         what = "notice(s)" if self.kind == KIND_ENCODED else tr("restored file(s)")
         self.summary.setText(f"{len(files)} {what} · {_fmt(total)}  —  {self.root}")
+
+    def mark_fresh(self, paths) -> None:
+        """Résultats du traitement qui vient de finir : surlignés en jaune jusqu'à ce qu'on clique dessus."""
+        self._fresh |= {str(Path(p)).lower() for p in paths}
+        self.refresh()
+
+    def _paint_row(self, row: int, on: bool) -> None:
+        for c in range(self.table.columnCount()):
+            it = self.table.item(row, c)
+            if it is not None:
+                it.setData(Qt.BackgroundRole, QColor("#4d4210") if on else None)   # None : couleur normale de la ligne
+
+    def _unfresh_row(self, row: int, _col: int = 0) -> None:
+        it = self.table.item(row, C_NAME)
+        key = str(it.data(Qt.UserRole)).lower() if it is not None else ""
+        if key in self._fresh:
+            self._fresh.discard(key)
+            self._paint_row(row, False)
 
     def match_rows(self, row_height: int, header_height: int) -> None:
         self.table.verticalHeader().setDefaultSectionSize(row_height)
