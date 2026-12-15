@@ -36,6 +36,7 @@ tools:
     asset_contains: Release
     dest: tools/poppler
     pick_dir: Library/bin
+    check: pdftohtml.exe   # déjà en place : pas de nouveau téléchargement
 
   realesrgan:
     type: github_release
