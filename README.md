@@ -1,5 +1,7 @@
 # Pnakotus
 
+<p align="center"><img src="docs/img/banner.jpg" alt="Pnakotus — Generative Compression" width="480"></p>
+
 Experimental AI-powered generative compression for long-term cold storage.
 
 Pnakotus is an experimental research project exploring generative compression. It uses AI models to encode digital media into compact semantic representations that can later be reconstructed into faithful approximations of the original content.
