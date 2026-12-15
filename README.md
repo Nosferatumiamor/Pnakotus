@@ -12,6 +12,11 @@ Pnakotus is a proposal in the lineage of [PaperBack](https://www.ollydbg.de/Pape
 
 > **Print at 360 dpi · scan at 600 dpi in grayscale · plain A4 paper.** No special hardware.
 
+> [!WARNING]
+> # ⚠️ Print in HIGH quality
+>
+> **In the print dialog, open the printer's own settings (*More settings* / *Autres paramètres*, *Properties*…) and set the print quality to *High*.** At the default *Standard* quality the dots come out too pale and blurred, and the scan cannot read the page back. Pnakotus already asks the printer for its highest resolution and black ink only, but many drivers keep their own quality setting. Use plain, opaque paper: very thin, almost see-through paper reads much worse.
+
 | | What Paper Data needs | Tested with |
 |---|---|---|
 | **Printer** | Any inkjet or laser printing at **360 dpi or more**, black ink, printed **at 100 % (actual size)** | An entry-level mono inkjet (Epson ET-M1120) |
