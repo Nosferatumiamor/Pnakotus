@@ -69,8 +69,30 @@ FONT_SUFFIXES = {".ttf", ".otf", ".woff", ".woff2", ".eot"}
 TRACEI_MIN_BYTES = 12_000
 
 EPNAK_FORMAT = "TRACE-E"
-EPNAK_VERSION = 2          # v2 : texte compressé d'un bloc (codec "xz-solid") ; les notices v1 se relisent
+EPNAK_VERSION = 3          # v3 : texte d'un bloc en PPMd quand il gagne (« ppmd-solid ») ; v1 et v2 se relisent
 SOLID_PAYLOAD = "payload/text.xz"
+SOLID_PPMD_PAYLOAD = "payload/text.ppmd"
+# PPMd (variante H, celle de 7-Zip) : fait pour le texte, ~16 % sous xz sur un livre (Lovecraft : 19,6 → 16,3 Ko).
+# Réglages écrits dans la notice : une notice reste lisible si on les change plus tard.
+PPMD_ORDER = 8
+PPMD_MEM = 64 << 20
+
+
+def _ppmd_compress(data: bytes, order: int = PPMD_ORDER, mem: int = PPMD_MEM) -> bytes | None:
+    try:
+        import pyppmd
+    except ImportError:
+        return None                         # pyppmd absent : le texte reste en xz
+    enc = pyppmd.Ppmd7Encoder(order, mem)
+    return enc.encode(data) + enc.flush()
+
+
+def _ppmd_decompress(data: bytes, size: int, order: int, mem: int) -> bytes:
+    try:
+        import pyppmd
+    except ImportError as exc:
+        raise RuntimeError("Notice TRACE-E en PPMd : installer pyppmd (requirements.txt)") from exc
+    return pyppmd.Ppmd7Decoder(order, mem).decode(data, size)
 
 
 def run(cmd: list, cwd: Path | None = None, timeout: int | None = None) -> subprocess.CompletedProcess:
@@ -430,10 +452,12 @@ def encode(
 
     # Texte rangé en xz fichier par fichier : on le recompresse d'un seul bloc (les fichiers d'un livre se
     # ressemblent : mêmes balises, mêmes styles, même vocabulaire). Gardé seulement si c'est plus petit.
-    solid_ids = [i for i, (_, c) in compressed.items() if c == "xz"
+    solid_ids = [i for i, (_, c) in compressed.items() if c in ("xz", "store")
                  and _classify_member(members[i]["path"], members[i]["size"]) == "text"]
     solid_offsets: dict[int, tuple[int, int]] = {}
     solid_blob = b""
+    solid_codec = "xz-solid"
+    solid_info: dict = {}
     if len(solid_ids) > 1:
         # ordre : par type puis par nom, pour rapprocher ce qui se ressemble
         solid_ids.sort(key=lambda i: (Path(members[i]["path"]).suffix.lower(), members[i]["path"]))
@@ -443,19 +467,25 @@ def encode(
             solid_offsets[i] = (pos, len(raw))
             parts.append(raw)
             pos += len(raw)
-        blob = _xz_compress(b"".join(parts))
+        joined = b"".join(parts)
+        blob = _xz_compress(joined)
+        ppmd = _ppmd_compress(joined)
+        if ppmd is not None and len(ppmd) < len(blob):
+            blob, solid_codec = ppmd, "ppmd-solid"
+            solid_info = {"codec": "ppmd7", "order": PPMD_ORDER, "mem": PPMD_MEM, "size": len(joined)}
         if len(blob) < sum(len(compressed[i][0]) for i in solid_ids):
             solid_blob = blob
             for i in solid_ids:
-                compressed[i] = (b"", "xz-solid")
+                compressed[i] = (b"", solid_codec)
         else:
             solid_offsets = {}
 
     entries: list[dict] = []
     payload_dir = work / "payload"
     payload_dir.mkdir()
+    solid_path = SOLID_PPMD_PAYLOAD if solid_codec == "ppmd-solid" else SOLID_PAYLOAD
     if solid_blob:
-        (work / SOLID_PAYLOAD).write_bytes(solid_blob)
+        (work / solid_path).write_bytes(solid_blob)
 
     total_orig = 0
     total_comp = 0
@@ -473,10 +503,10 @@ def encode(
             "orig_size": meta["size"],
             "zip_stored": rel == "mimetype",
         }
-        if codec == "xz-solid":
-            entry["payload"] = SOLID_PAYLOAD
+        if codec in ("xz-solid", "ppmd-solid"):
+            entry["payload"] = solid_path
             entry["offset"], entry["length"] = solid_offsets[i]
-            print(f"  [{i+1}/{len(members)}] {rel}  xz (bloc texte)  {meta['size']}")
+            print(f"  [{i+1}/{len(members)}] {rel}  (bloc texte)  {meta['size']}")
         else:
             payload_name = f"{i:05d}.{_payload_ext(codec)}"
             (payload_dir / payload_name).write_bytes(payload)
@@ -487,13 +517,14 @@ def encode(
         entries.append(entry)
     if solid_blob:
         total_comp += len(solid_blob)
-        print(f"  Texte d'un bloc : {len(solid_ids)} fichiers -> {len(solid_blob)} B")
+        print(f"  Texte d'un bloc ({solid_codec}) : {len(solid_ids)} fichiers -> {len(solid_blob)} B")
 
     manifest = {
         "format": EPNAK_FORMAT,
         "version": EPNAK_VERSION,
         "source_name": source.name,
         "img_mode": img_mode,
+        **({"solid": solid_info} if solid_info and solid_blob else {}),
         "entries": entries,
         "stats": {
             "files": len(entries),
@@ -514,7 +545,7 @@ def encode(
         z.write(manifest_path, "manifest.json")
         for p in sorted(payload_dir.iterdir()):
             # déjà compressé (xz, TRACE-I…) : deflate n'y gagnerait rien
-            stored = p.suffix in (".xz", ".pnak", ".nc")
+            stored = p.suffix in (".xz", ".pnak", ".nc", ".ppmd")
             z.write(p, f"payload/{p.name}", compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
 
     ratio = 100 * notice_path.stat().st_size / source.stat().st_size if source.stat().st_size else 0
@@ -621,9 +652,14 @@ def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub"
     for entry in manifest["entries"]:
         rel = entry["path"]
         out_file = safe_join(epub_build, rel)          # notice piégée : pas d'écriture hors du dossier
-        if entry["codec"] == "xz-solid":
+        if entry["codec"] in ("xz-solid", "ppmd-solid"):
             if solid is None:
-                solid = _xz_decompress(safe_join(work, entry["payload"]).read_bytes())
+                data = safe_join(work, entry["payload"]).read_bytes()
+                if entry["codec"] == "ppmd-solid":
+                    si = manifest["solid"]
+                    solid = _ppmd_decompress(data, int(si["size"]), int(si["order"]), int(si["mem"]))
+                else:
+                    solid = _xz_decompress(data)
             out_file.parent.mkdir(parents=True, exist_ok=True)
             out_file.write_bytes(solid[entry["offset"] : entry["offset"] + entry["length"]])
         else:

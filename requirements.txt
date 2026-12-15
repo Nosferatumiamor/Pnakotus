@@ -35,4 +35,6 @@ torchaudio>=2.1.0
 # Documents / TRACE-D + TRACE-B (EPUB → PDF)
 pymupdf>=1.24.0
 img2pdf>=0.5.0
+# Texte des livres / TRACE-E : PPMd (sans IA), ~16 % sous xz
+pyppmd>=1.3.0
 # paddleocr paddlepaddle — optionnel, OCR avancé TRACE-D

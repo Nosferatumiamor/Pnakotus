@@ -97,7 +97,7 @@ TRACE-B (books, PDF), TRACE-C (comics, manga), TRACE-D (administrative documents
 
 ### Not everything is AI
 
-Some formats rely on classic compression, simply because it gave the best trade-off between compression and everyday comfort. **TRACE-T** (text and office files) uses no AI at all: it is plain `xz -9e`, lossless and fast, with no model to download and no GPU. The text inside TRACE-B, TRACE-D and TRACE-E is compressed with xz as well.
+Some formats rely on classic compression, simply because it gave the best trade-off between compression and everyday comfort. **TRACE-T** (text and office files) uses no AI at all: it is plain `xz -9e`, lossless and fast, with no model to download and no GPU. The text inside TRACE-B and TRACE-D is compressed with xz as well; TRACE-E uses PPMd (the 7-Zip text compressor) when it beats xz, about 16 % smaller on a book.
 
 That is also why neural text compressors such as Nacrith were left aside: whatever they gain in size, the extra time and hardware they ask for did not feel worth it for everyday use.
 

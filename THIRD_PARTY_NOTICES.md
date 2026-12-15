@@ -14,6 +14,7 @@ Install them with `Installer Pnakotus.bat` (or `scripts/install.sh`) — sources
 | RIFE ncnn | TRACE-V | MIT | auto |
 | Poppler | TRACE-B | GPL | auto |
 | liblzma (XZ, through Python's lzma) | TRACE-B, D, E, T | 0BSD / public domain | built into Python |
+| pyppmd (PPMd, 7-Zip variant H) | TRACE-E (book text) | LGPL-2.1-or-later | pip |
 | Zstandard | TRACE-X | BSD/GPL | auto |
 | jbig2enc | TRACE-D (optional, PNG otherwise) | Apache-2.0 | manual |
 | Typst | TRACE-B, TRACE-D | Apache-2.0 | auto |
