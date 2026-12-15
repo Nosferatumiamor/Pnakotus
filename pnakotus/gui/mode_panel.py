@@ -2438,17 +2438,35 @@ class ModePanel(QWidget):
             return
         self._set_folder_collective_mode(folder_id, collective)
 
-    def _ensure_codec_combo(self, row: int, file_id: int, codec: str) -> None:
+    @staticmethod
+    def _codec_choice_variant(f: dict) -> str | None:
+        """Menu de codec à proposer sur la ligne : à choisir (PDF, texte), ou déjà choisi mais encore modifiable
+        (sauf pendant le traitement), comme la qualité. None : codec fixe."""
+        codec = f.get("codec", "")
+        if codec in CODEC_CHOICE_PENDING:
+            return "pdf" if codec == "B/D/C" else "book"
+        if f.get("state") == "work" or f.get("entry_kind") == ENTRY_FOLDER:
+            return None
+        name = str(f.get("name") or f.get("full_path") or "")
+        if Path(name).suffix.lower() == ".pdf" and codec in ("TRACE-B", "TRACE-D", "TRACE-C"):
+            return "pdf"
+        if f.get("codec_user_chosen") and codec in ("TRACE-B", "TRACE-D"):
+            return "book"
+        return None
+
+    def _ensure_codec_combo(self, row: int, file_id: int, codec: str, variant: str | None = None) -> None:
         col = self._col("codec")
-        if codec not in CODEC_CHOICE_PENDING:
-            self.table.removeCellWidget(row, col)
-            return
-        variant = "pdf" if codec == "B/D/C" else "book"
+        if variant is None:
+            if codec not in CODEC_CHOICE_PENDING:
+                self.table.removeCellWidget(row, col)
+                return
+            variant = "pdf" if codec == "B/D/C" else "book"
         widget = self.table.cellWidget(row, col)
         if (
             isinstance(widget, RowCodecCombo)
             and widget.property("file_id") == file_id
             and widget.variant() == variant
+            and (widget.currentData() or "") == ("" if codec in CODEC_CHOICE_PENDING else codec)
         ):
             widget._row = row
             return
@@ -2457,7 +2475,8 @@ class ModePanel(QWidget):
         )
         combo.setProperty("file_id", file_id)
         combo.blockSignals(True)
-        combo.setCurrentIndex(0)
+        idx = combo.findData(codec) if codec not in CODEC_CHOICE_PENDING else -1
+        combo.setCurrentIndex(max(0, idx))
         combo.blockSignals(False)
         combo.activated.connect(lambda _i, cb=combo: self._on_row_codec_activated(cb))
         self.table.setCellWidget(row, col, combo)
@@ -2505,7 +2524,7 @@ class ModePanel(QWidget):
             return
         file_id = combo.property("file_id")
         codec = combo.currentData()
-        if not file_id or not codec:
+        if file_id is None or not codec:      # l'id 0 (premier fichier de la file) est valide
             return
         type_map = {
             "TRACE-B": "B",
@@ -2516,6 +2535,11 @@ class ModePanel(QWidget):
         type_letter = type_map.get(codec)
         if not type_letter:
             return
+        current = self._files_by_id().get(int(file_id), {})
+        if current.get("state") == "work":
+            return
+        if current.get("codec") == codec and current.get("state") not in ("choice", "error", "failed"):
+            return                                  # même codec : rien à refaire
         update_file(
             int(file_id),
             mode=self.queue_mode,
@@ -2524,6 +2548,7 @@ class ModePanel(QWidget):
             state="queue",
             cat="auto",
             codec_user_chosen=True,
+            error=None,
         )
         self._queue_snapshot = None
         self.refresh()
@@ -2680,9 +2705,9 @@ class ModePanel(QWidget):
             if self._encode_cols and codec in IMAGE_SWITCHABLE_CODECS:
                 self.table.setItem(row, codec_col, QTableWidgetItem(""))
                 self._ensure_image_codec_combo(row, fid, codec)
-            elif codec in CODEC_CHOICE_PENDING:
+            elif (variant := self._codec_choice_variant(f)) is not None:
                 self.table.setItem(row, codec_col, QTableWidgetItem(""))
-                self._ensure_codec_combo(row, fid, codec)
+                self._ensure_codec_combo(row, fid, codec, variant)
             else:
                 self.table.removeCellWidget(row, codec_col)
                 self.table.setItem(row, codec_col, QTableWidgetItem(codec))
@@ -3330,6 +3355,8 @@ class ModePanel(QWidget):
         self._start(ids, batch_kind)
 
     def _on_double_click(self, row: int, col: int) -> None:
+        if self._encode_cols:
+            return          # ENCODE : un double-clic ne lance jamais un encodage (bouton « Encoder » pour ça)
         fid = self._row_file_id(row)
         if fid is None:
             return
