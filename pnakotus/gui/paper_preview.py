@@ -66,6 +66,10 @@ class PaperPreview(QWidget):
         self.title.setObjectName("sectionTitle")
         head.addWidget(self.title)
         head.addStretch(1)
+        self.head_options = QHBoxLayout()     # options toujours visibles (auto-decode), avant A4 / Microfilm
+        self.head_options.setSpacing(4)
+        head.addLayout(self.head_options)
+        head.addSpacing(10)
         fmt = QButtonGroup(self)
         for i, (label, tip, on) in enumerate((
             ("A4", tr("Pages A4 à imprimer"), True),

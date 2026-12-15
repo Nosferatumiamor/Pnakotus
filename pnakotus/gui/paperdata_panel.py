@@ -392,7 +392,7 @@ class PaperDataPanel(QWidget):
         lay.addWidget(print_box)
         lay.addStretch(1)
         self.block_map = self.preview.block_map      # la carte des blocs vit dans l'aperçu (mode scan)
-        # auto-decode, à côté du titre de la carte des blocs
+        # auto-decode : en haut de l'aperçu, visible avant tout scan pour pouvoir la décocher
         self.cb_auto_decode = QCheckBox(tr("Auto-decode"))
         self.cb_auto_decode.setChecked(bool(self._settings.get("auto_decode", True)))
         self.cb_auto_decode.toggled.connect(self._on_settings_changed)
@@ -404,8 +404,8 @@ class PaperDataPanel(QWidget):
         tip = tr("Envoie les fichiers restaurés à DECODE et les traite immédiatement")
         for w in (self.cb_auto_decode, help_):
             w.setToolTip(tip)
-        self.preview.block_map.header.addWidget(self.cb_auto_decode)
-        self.preview.block_map.header.addWidget(help_)
+        self.preview.head_options.addWidget(self.cb_auto_decode)
+        self.preview.head_options.addWidget(help_)
         self.preview.send_decode_requested.connect(self.send_to_decode)
 
         lay = QVBoxLayout(restore_host)          # RESTORE : sous PRINT, dans la colonne de gauche
