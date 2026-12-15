@@ -13,7 +13,7 @@ import math
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QLabel, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPlainTextEdit, QSizePolicy, QHBoxLayout, QVBoxLayout, QWidget
 
 COLORS = {
     "0": QColor("#4a4a4a"),   # en attente (pas encore lu)
@@ -82,7 +82,10 @@ class BlockMapView(QWidget):
         lay.setSpacing(4)
         title = QLabel(tr("RELECTURE — blocs"))
         title.setObjectName("sectionTitle")
-        lay.addWidget(title)
+        self.header = QHBoxLayout()          # titre ; le panneau y ajoute ses options (auto-decode)
+        self.header.addWidget(title)
+        self.header.addStretch(1)
+        lay.addLayout(self.header)
         self.grid = _Grid(self)
         lay.addWidget(self.grid, stretch=1)
         legend = QLabel(_LEGEND)

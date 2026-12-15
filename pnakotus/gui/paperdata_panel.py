@@ -159,7 +159,7 @@ class _WiaScan(QThread):
 class PaperDataPanel(QWidget):
     log = Signal(str, str)
     send_to_archive = Signal(list)
-    decode_here = Signal(list)
+    decode_here = Signal(list)               # auto-decode : notices restaurées → DECODE, traitées aussitôt
     send_to_decode = Signal(list)
     pagination_changed = Signal(int, int, int, int)
 
@@ -392,7 +392,20 @@ class PaperDataPanel(QWidget):
         lay.addWidget(print_box)
         lay.addStretch(1)
         self.block_map = self.preview.block_map      # la carte des blocs vit dans l'aperçu (mode scan)
-        self.preview.decode_requested.connect(self.decode_here)
+        # auto-decode, à côté du titre de la carte des blocs
+        self.cb_auto_decode = QCheckBox(tr("Auto-decode"))
+        self.cb_auto_decode.setChecked(bool(self._settings.get("auto_decode", True)))
+        self.cb_auto_decode.toggled.connect(self._on_settings_changed)
+        help_ = QLabel("?")
+        help_.setObjectName("helpBubble")
+        help_.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        help_.setFixedSize(16, 16)
+        help_.setStyleSheet("QLabel#helpBubble{border:1px solid #777; border-radius:8px; color:#bbb; font-size:10px;}")
+        tip = tr("Envoie les fichiers restaurés à DECODE et les traite immédiatement")
+        for w in (self.cb_auto_decode, help_):
+            w.setToolTip(tip)
+        self.preview.block_map.header.addWidget(self.cb_auto_decode)
+        self.preview.block_map.header.addWidget(help_)
         self.preview.send_decode_requested.connect(self.send_to_decode)
 
         lay = QVBoxLayout(restore_host)          # RESTORE : sous PRINT, dans la colonne de gauche
@@ -1021,7 +1034,10 @@ class PaperDataPanel(QWidget):
             for n in names:
                 self.log.emit("info", f"  {n}")
             self._last_restore_dir = out_dir
-            self.preview.show_restored(out_dir, list(unpacked or []))   # Open / Open folder dans l'aperçu
+            self.preview.show_restored(out_dir, list(unpacked or []))   # Preview / Open folder dans l'aperçu
+            notices = [str(p) for p in unpacked or [] if p.suffix.lower() in (".pnak", ".pnakz")]
+            if notices and self.cb_auto_decode.isChecked():
+                self.decode_here.emit(notices)
             sets = result.get("sets", [])
             if len(sets) > 1:
                 self.log.emit("info", tr('{0} impressions différentes dans ces scans : un dossier print-XXXX chacune').format(len(sets)))
@@ -1119,6 +1135,7 @@ class PaperDataPanel(QWidget):
             "label": self.edit_label.text().strip(),
             "pdf_too": self.cb_pdf_too.isChecked(),
             "pdf_scan": self.cb_pdf_scan.isChecked() if hasattr(self, "cb_pdf_scan") else False,
+            "auto_decode": self.cb_auto_decode.isChecked() if hasattr(self, "cb_auto_decode") else True,
         }
         try:
             _SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
