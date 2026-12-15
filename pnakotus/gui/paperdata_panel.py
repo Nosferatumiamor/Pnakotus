@@ -341,7 +341,7 @@ class PaperDataPanel(QWidget):
         self.cb_pdf_scan = QCheckBox(tr("PDF au scan"))
         self.cb_pdf_scan.setChecked(bool(self._settings.get("pdf_scan", False)))
         self.cb_pdf_scan.setToolTip(tr("Coché : chaque feuille scannée est gardée, en PDF (plus léger que l'image brute).\n"
-                                       "Décoché : les scans ne sont pas conservés (effacés une fois relus en entier)."))
+                                       "Décoché : les scans ne sont pas conservés (effacés à la fermeture de Pnakotus)."))
         self.cb_pdf_scan.toggled.connect(self._on_settings_changed)
         pdf_col.addWidget(self.cb_pdf_scan)
         row.addLayout(pdf_col, stretch=2)
@@ -482,32 +482,26 @@ class PaperDataPanel(QWidget):
             self._rebuild_inbox_table()
         return added
 
-    def add_scans(self, paths: list[str]) -> None:
+    def add_scans(self, paths: list[str], *, fresh: bool = False) -> None:
         for raw in paths:
             p = Path(raw)
             if not p.is_file() or not is_scan(p):
                 self.log.emit("warn", tr('Pas une image de scan : {0}').format(p.name))
                 continue
             n = _page_count(p)
-            self.scan_list.add_file(p, tr("{0} pages").format(n) if n > 1 else "")
+            self.scan_list.add_file(p, tr("{0} pages").format(n) if n > 1 else "", fresh=fresh)
         self.refresh_status()
 
-    def _drop_scans(self, scans: list[Path]) -> None:
-        """Relecture complète et vérifiée : les scans faits par le bouton SCAN (dans paper_scans) ne servent plus."""
-        home = PAPERDATA_SCANS.resolve()
-        gone = []
-        for p in scans:
-            p = Path(p)
+    def cleanup_scans_on_exit(self) -> None:
+        """À la fermeture, sans « PDF au scan » : les images brutes du bouton SCAN ne sont pas conservées.
+        Seulement les scan-*.bmp de paper_scans : les PDF gardés et les scans importés à la main restent."""
+        if self.cb_pdf_scan.isChecked() or not PAPERDATA_SCANS.is_dir():
+            return
+        for p in PAPERDATA_SCANS.glob("scan-*.bmp"):
             try:
-                if p.resolve().parent == home and p.name.startswith("scan-") and p.is_file():
-                    p.unlink()
-                    gone.append(p)
+                p.unlink()
             except OSError:
                 pass
-        if gone:
-            self.scan_list.remove_paths([g.resolve() for g in gone])
-            self.log.emit("info", tr("{0} scan(s) effacé(s) : relecture complète, plus utiles").format(len(gone)))
-            self.refresh_status()
 
     def _scan_to_pdf(self, bmp: Path) -> Path:
         """PDF au scan : la feuille gardée en PDF (image sans perte, à sa taille A4), l'image brute effacée."""
@@ -961,8 +955,10 @@ class PaperDataPanel(QWidget):
         if ok:
             if self.cb_pdf_scan.isChecked():
                 dest = str(self._scan_to_pdf(Path(dest)))
-            self.add_scans([dest])
+            self.add_scans([dest], fresh=True)
             self.log.emit("ok", tr('Feuille numérisée → {0}').format(Path(dest).name))
+            if not self._busy():                       # relecture immédiate de la feuille qui vient d'arriver
+                self._start_restore(str(self.combo_effort.currentData()), [Path(dest).resolve()])
         else:
             self.log.emit("err", tr('Numérisation impossible : {0}').format(msg))
 
@@ -1026,8 +1022,6 @@ class PaperDataPanel(QWidget):
                 self.log.emit("info", f"  {n}")
             self._last_restore_dir = out_dir
             self.preview.show_restored(out_dir, list(unpacked or []))   # Open / Open folder dans l'aperçu
-            if not self.cb_pdf_scan.isChecked() and all(f.get("crcOk") for f in result.get("files", [])):
-                self._drop_scans(self._restore_scans)
             sets = result.get("sets", [])
             if len(sets) > 1:
                 self.log.emit("info", tr('{0} impressions différentes dans ces scans : un dossier print-XXXX chacune').format(len(sets)))

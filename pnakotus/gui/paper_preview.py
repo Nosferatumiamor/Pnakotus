@@ -137,7 +137,7 @@ class PaperPreview(QWidget):
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(6)
         self.block_map = BlockMapView()
-        sl.addWidget(self.block_map, stretch=3)
+        sl.addWidget(self.block_map, stretch=5)
         rest = QWidget()
         rl = QVBoxLayout(rest)
         rl.setContentsMargins(0, 0, 0, 0)
@@ -179,7 +179,7 @@ class PaperPreview(QWidget):
         body.addWidget(self.decoded_view, stretch=2)
         rl.addLayout(body, stretch=1)
         self._decoded: dict[str, Path] = {}       # notice → fichier décodé (aperçu)
-        sl.addWidget(rest, stretch=2)
+        sl.addWidget(rest, stretch=6)
         self._restored_dir: Path | None = None
         self.stack.addWidget(scan)
 

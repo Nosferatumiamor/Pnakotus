@@ -91,10 +91,17 @@ class BlockMapView(QWidget):
         lay.addWidget(legend)
         self.report = QPlainTextEdit()      # diagnostic : défile s'il est long, jamais tronqué
         self.report.setReadOnly(True)
-        self.report.setMinimumHeight(70)
+        self.report.setMinimumHeight(40)
         self.report.setMaximumHeight(130)
+        self.report.setFixedHeight(40)
+        self.report.textChanged.connect(self._fit_report)     # juste la hauteur du diagnostic : le reste va à la carte
         self.report.setPlaceholderText(tr("Le diagnostic de la relecture s'affiche ici"))
         lay.addWidget(self.report)
+
+    def _fit_report(self) -> None:
+        lines = max(1, self.report.document().blockCount())
+        h = self.report.fontMetrics().lineSpacing() * min(lines, 7) + 14
+        self.report.setFixedHeight(max(40, min(130, h)))
 
     def start(self, n_scans: int) -> None:
         self.grid.pages = {}

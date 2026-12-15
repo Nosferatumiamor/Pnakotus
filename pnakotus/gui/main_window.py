@@ -346,6 +346,7 @@ class MainWindow(QMainWindow):
         self.paper_panel.send_to_archive.connect(lambda p: self._quick_send("archive", p))
         self.paper_panel.send_to_decode.connect(self._send_to_decode)
         self.paper_panel.decode_here.connect(self._decode_for_paper)
+        QApplication.instance().aboutToQuit.connect(self.paper_panel.cleanup_scans_on_exit)
         self.decode_panel.send_to_paper.connect(self._send_to_paper)
         self.archive_panel.send_to_decode.connect(self._send_to_decode)
         self.archive_panel.send_to_paper.connect(self._send_to_paper)
@@ -911,8 +912,10 @@ class MainWindow(QMainWindow):
         self._glow_tab(self._btn_decode)
         wanted = {str(Path(p).resolve()).lower(): p for p in paths}
         rows = [f for f in list_files(MODE_DECODE) if f.get("id") is not None and self._row_key(f) in wanted]
-        done = {wanted[self._row_key(f)]: f.get("output_dir") for f in rows
-                if f.get("state") == "done" and f.get("output_dir") and Path(f["output_dir"]).is_file()}
+        done = {}
+        for f in rows:
+            if f.get("state") == "done" and (out := self._decoded_file(wanted[self._row_key(f)], f.get("output_dir"))):
+                done[wanted[self._row_key(f)]] = out
         if done:
             self.paper_panel.preview.show_decoded(done)
         todo = [int(f["id"]) for f in rows if f.get("state") not in ("work", "done")]
@@ -932,18 +935,34 @@ class MainWindow(QMainWindow):
         except OSError:
             return raw.lower()
 
-    def _paper_decode_finished(self) -> None:
+    def _paper_decode_finished(self) -> bool:
+        """Decode lancé depuis PAPER DATA : le résultat va dans son aperçu, sans bandeau. True si c'était le cas."""
         wanted = getattr(self, "_paper_decode_wait", None)
         if not wanted:
-            return
+            return False
         self._paper_decode_wait = None
         out = {}
         for f in list_files(MODE_DECODE):
             k = self._row_key(f)
-            if k in wanted and f.get("state") == "done" and f.get("output_dir"):
-                out[wanted[k]] = f["output_dir"]
-        if out:
-            self.paper_panel.preview.show_decoded(out)
+            if k in wanted and f.get("state") == "done" and (got := self._decoded_file(wanted[k], f.get("output_dir"))):
+                out[wanted[k]] = got
+        self.paper_panel.preview.show_decoded(out)
+        self.decoded_browser.refresh()
+        return True
+
+    @staticmethod
+    def _decoded_file(notice: str, output: str | None) -> Path | None:
+        """Le fichier restauré d'une notice : output_dir est parfois le dossier, pas le fichier."""
+        if not output:
+            return None
+        out = Path(output)
+        if out.is_file():
+            return out
+        if not out.is_dir():
+            return None
+        stem = Path(notice).stem.lower()
+        hits = [p for p in out.iterdir() if p.is_file() and p.name.lower().startswith(stem)]
+        return max(hits, key=lambda p: p.stat().st_mtime) if hits else None
 
     def _on_codec_navigate(self, file_id: int) -> None:
         if self._stack_current() == self.encode_panel:
@@ -1455,8 +1474,7 @@ class MainWindow(QMainWindow):
         self._stop_live_progress()
         panel.set_busy(False)
         panel.refresh()
-        if panel is self.decode_panel:
-            self._paper_decode_finished()
+        quiet = panel is self.decode_panel and self._paper_decode_finished()
         self.status_label.setText(tr("Prêt"))
         file_ids_done = list(self._job_file_ids)
         pnak_bytes = 0
@@ -1545,7 +1563,7 @@ class MainWindow(QMainWindow):
             self.codec_navigator.refresh()
         if job_mode == MODE_ARCHIVE:
             self.archive_panel.on_archive_done(result.get("archive_file"))
-        if not result.get("aborted") and job_mode in (MODE_ENCODE, MODE_DECODE):
+        if not result.get("aborted") and job_mode in (MODE_ENCODE, MODE_DECODE) and not quiet:
             self._toast_job_done(job_mode, int(result.get("ok") or 0), int(result.get("fail") or 0))
         self._worker = None
 

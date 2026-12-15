@@ -33,9 +33,12 @@ class FileCheckTable(QTableWidget):
         super().__init__(0, 4, parent)
         self.setHorizontalHeaderLabels(["", tr("Fichier"), tr("Poids"), tr("Date")])
         hdr = self.horizontalHeader()
-        for col in (COL_CHECK, COL_SIZE, COL_DATE):
-            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(COL_CHECK, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        fm = self.fontMetrics()                      # largeurs fixes : poids et date jamais tronqués
+        for col, sample in ((COL_SIZE, "999.9 Ko"), (COL_DATE, "15/12/26 03:29")):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            self.setColumnWidth(col, fm.horizontalAdvance(sample) + 22)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -44,10 +47,11 @@ class FileCheckTable(QTableWidget):
         self.verticalHeader().setDefaultSectionSize(22)
         self.setWordWrap(False)
         self.cellDoubleClicked.connect(self._activated)
+        self.cellPressed.connect(self._pressed)
         self.setAcceptDrops(accept_drops)
 
     # ── contenu ─────────────────────────────────────────────
-    def add_file(self, path: Path, note: str = "") -> bool:
+    def add_file(self, path: Path, note: str = "", *, fresh: bool = False) -> bool:
         key = str(Path(path).resolve())
         if key in {str(p) for p in self.all_paths()}:
             return False
@@ -68,9 +72,26 @@ class FileCheckTable(QTableWidget):
         size_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         for col, item in ((COL_CHECK, check), (COL_NAME, name), (COL_SIZE, size_item), (COL_DATE, QTableWidgetItem(when))):
             self.setItem(row, col, item)
-        for col in (COL_CHECK, COL_SIZE, COL_DATE):
-            self.resizeColumnToContents(col)
+        self.resizeColumnToContents(COL_CHECK)
+        if fresh:
+            self._set_fresh(row, True)
+            self.scrollToItem(name)
         return True
+
+    def _set_fresh(self, row: int, on: bool) -> None:
+        """Ligne toute neuve : surlignée en jaune jusqu'au premier clic."""
+        from PySide6.QtGui import QBrush, QColor
+
+        for col in range(self.columnCount()):
+            item = self.item(row, col)
+            if item is not None:
+                item.setBackground(QBrush(QColor("#4d4210")) if on else QBrush())
+                item.setData(Qt.ItemDataRole.UserRole + 1, on)
+
+    def _pressed(self, row: int, _col: int) -> None:
+        item = self.item(row, COL_NAME)
+        if item is not None and item.data(Qt.ItemDataRole.UserRole + 1):
+            self._set_fresh(row, False)
 
     def clear_files(self) -> None:
         self.setRowCount(0)
