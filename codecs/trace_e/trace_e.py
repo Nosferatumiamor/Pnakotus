@@ -43,7 +43,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 from pnakotus.paths import WORK as _WORK, codec_script, python_exe, tool as _pnak_tool, venv_python  # noqa: E402
-from pnakotus.safe_paths import safe_join  # noqa: E402
+from pnakotus.safe_paths import safe_join, writable_path  # noqa: E402
 
 TRACE_I_PY = codec_script("trace_i", "trace_i.py")
 TRACE_I_VENV = Path(python_exe())
@@ -676,7 +676,7 @@ def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub"
     out_parent = Path(out_dir) if out_dir else OUTPUT
     out_parent.mkdir(parents=True, exist_ok=True)
     stem = Path(manifest.get("source_name", epnak.stem)).stem
-    epub_out = out_parent / f"{stem}_restored.epub"
+    epub_out = writable_path(out_parent / f"{stem}_restored.epub")
 
     # OCF : mimetype en premier, non compressé
     def sort_key(item: tuple[str, Path, bool]) -> tuple[int, str]:
@@ -694,7 +694,7 @@ def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub"
     if output_format in ("pdf", "both"):
         from pnakotus.epub_convert import epub_to_pdf
 
-        pdf_out = out_parent / f"{stem}_restored.pdf"
+        pdf_out = writable_path(out_parent / f"{stem}_restored.pdf")
         epub_to_pdf(epub_out, pdf_out, label="TRACE-E")
         if output_format == "pdf":
             epub_out.unlink()        # « both » : l'EPUB reste à côté du PDF

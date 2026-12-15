@@ -34,3 +34,27 @@ def safe_name(name: str) -> str:
     if not name or name in (".", "..") or "/" in name or "\\" in name or PureWindowsPath(name).drive:
         raise UnsafePath(f"nom refusé : {name!r}")
     return name
+
+
+def writable_path(path: Path) -> Path:
+    """Le chemin tel quel s'il peut être écrit ; sinon (fichier ouvert dans une autre application, qui le verrouille
+    sous Windows) le premier « nom (2) », « nom (3) »… libre à côté : un décodage n'échoue pas pour ça."""
+    path = Path(path)
+
+    def free(p: Path) -> bool:
+        if not p.exists():
+            return True
+        try:
+            with open(p, "r+b"):
+                return True
+        except OSError:
+            return False
+
+    if free(path):
+        return path
+    for n in range(2, 100):
+        cand = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        if free(cand):
+            print(f"  {path.name} est ouvert dans une autre application : écrit sous {cand.name}")
+            return cand
+    return path

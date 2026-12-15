@@ -13,6 +13,7 @@ import sys
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+from pnakotus.safe_paths import writable_path  # noqa: E402
 from pnakotus.epub_convert import BOOK_INPUT_EXT, epub_to_pdf, normalize_book_to_pdf  # noqa: E402
 from pnakotus.paths import WORK as _WORK, codec_script, python_exe, tool as _pnak_tool  # noqa: E402
 from pnakotus.safe_paths import safe_join  # noqa: E402
@@ -877,7 +878,7 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
 
     # ── 8. Zipper l'EPUB ──────────────────────────────────────────────────────
 
-    epub = out_dir / f"{trace.stem}_restored.epub"
+    epub = writable_path(out_dir / f"{trace.stem}_restored.epub")
 
     with zipfile.ZipFile(epub, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.write(tmp / "mimetype", "mimetype", compress_type=zipfile.ZIP_STORED)
@@ -892,7 +893,7 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
     keep_epub = output_format == "both"     # PDF + EPUB : l'EPUB reste à côté du PDF
     if output_format in ("pdf", "both") and layout is not None:
         # fac-similé : chaque page à sa taille, chaque ligne et chaque image à sa place d'origine
-        pdf = out_dir / f"{trace.stem}_restored.pdf"
+        pdf = writable_path(out_dir / f"{trace.stem}_restored.pdf")
         by_stem = {Path(src).stem: src for pg in layout["pages"] for src, *_ in pg["imgs"]}
         image_for_src = {}
         for idx, m in meta_by_id.items():
@@ -906,7 +907,7 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
         print(f"\nPDF (mise en page d'origine) : {pdf}")
         return pdf
     if output_format in ("pdf", "both"):
-        pdf = out_dir / f"{trace.stem}_restored.pdf"
+        pdf = writable_path(out_dir / f"{trace.stem}_restored.pdf")
         epub_to_pdf(epub, pdf, label="TRACE-B")       # ancienne notice sans mise en page : via Calibre
         if not keep_epub:
             epub.unlink()

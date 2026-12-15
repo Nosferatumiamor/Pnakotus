@@ -932,8 +932,9 @@ def decode_file(file_id: int, file_row: dict, log: LogFn | None = None, mode: st
         out_path = _expected_decode_output(
             src, codec, output_format=output_fmt, out_base=out_dir,
         )
-        if not out_path.is_file():
-            out_path = out_dir
+        # nom pris par un fichier ouvert ailleurs : le codec a écrit « nom (2) », « nom (3) »… — le plus récent
+        cands = [p for p in [out_path, *out_dir.glob(f"{out_path.stem} (*){out_path.suffix}")] if p.is_file()]
+        out_path = max(cands, key=lambda p: p.stat().st_mtime) if cands else out_dir
     update_file(file_id, mode=mode, state="done", prog=100, output_dir=str(out_path))
     _log(log, "ok", tr('Restauré : {0} → {1}').format(src.name, out_path))
     return True
