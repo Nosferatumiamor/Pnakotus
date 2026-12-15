@@ -531,7 +531,74 @@ def encode(
     return notice_path
 
 
-def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub") -> Path:
+def _cover_full_page(root: Path, paths: list[str]) -> str | None:
+    """Option de décodage : la page de couverture réécrite pour remplir l'écran (enveloppe SVG, méthode des
+    couvertures Calibre), quel que soit le balisage d'origine. Le reste du livre n'est pas touché.
+    Retourne la page réécrite, ou None si l'EPUB ne déclare pas de couverture trouvable."""
+    import posixpath
+    import re
+
+    covers = _cover_paths(root, paths)
+    if not covers:
+        return None
+    cover_img = sorted(covers)[0]
+    pages = [p for p in paths if p.lower().endswith((".xhtml", ".html", ".htm"))]
+    page = None
+    for opf in [p for p in paths if p.lower().endswith(".opf")]:
+        txt = (root / opf).read_text(encoding="utf-8", errors="replace")
+        ref = re.search(r'<reference\b[^>]*type="cover"[^>]*>', txt)
+        href = re.search(r'href="([^"#]+)', ref.group(0)) if ref else None
+        if href:
+            cand = posixpath.normpath(posixpath.join(posixpath.dirname(opf), href.group(1)))
+            if cand in pages:
+                page = cand
+    if page is None:                    # sinon : la page qui affiche l'image de couverture avec peu de texte
+        for cand in pages:
+            html = (root / cand).read_text(encoding="utf-8", errors="replace")
+            rel = posixpath.relpath(cover_img, posixpath.dirname(cand) or ".")
+            text = re.sub(r"<[^>]+>", "", re.sub(r"(?s)<head.*?</head>", "", html)).strip()
+            if (rel in html or posixpath.basename(cover_img) in html) and len(text) < 200:
+                page = cand
+                break
+    if page is None:
+        return None
+    try:
+        with Image.open(root / cover_img) as im:
+            w, h = im.size
+    except Exception:  # noqa: BLE001
+        return None
+    html = (root / page).read_text(encoding="utf-8", errors="replace")
+    href = posixpath.relpath(cover_img, posixpath.dirname(page) or ".")
+    body = ('<body style="margin:0;padding:0;text-align:center">\n'
+            '<div style="height:100vh;width:100%;margin:0;padding:0;overflow:hidden">'
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" '
+            'style="display:block" '
+            f'width="100%" height="100%" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid meet">'
+            f'<image width="{w}" height="{h}" xlink:href="{href}"/></svg></div>\n</body>')
+    new, n = re.subn(r"(?s)<body\b.*?</body>", lambda _m: body, html, count=1)
+    if not n:
+        return None
+    (root / page).write_text(new, encoding="utf-8")
+    for opf in [p for p in paths if p.lower().endswith(".opf")]:      # EPUB 3 : la page contient du SVG
+        txt = (root / opf).read_text(encoding="utf-8", errors="replace")
+        if not re.search(r'<package\b[^>]*version="3', txt):
+            continue
+        page_href = posixpath.relpath(page, posixpath.dirname(opf) or ".")
+
+        def add_svg(m: re.Match) -> str:
+            tag = m.group(0)
+            if f'href="{page_href}"' not in tag or "svg" in tag:
+                return tag
+            if "properties=" in tag:
+                return re.sub(r'properties="([^"]*)"', r'properties="\1 svg"', tag)
+            return tag.replace("<item ", '<item properties="svg" ', 1)
+
+        (root / opf).write_text(re.sub(r"<item\b[^>]*>", add_svg, txt), encoding="utf-8")
+    return page
+
+
+def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub", *,
+           cover_full: bool = False) -> Path:
     epnak = Path(epnak)
     work = WORK / f"dec_{epnak.stem}"
     shutil.rmtree(work, ignore_errors=True)
@@ -565,6 +632,10 @@ def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub"
         stored = entry.get("zip_stored") or rel == "mimetype"
         restored.append((rel, out_file, stored))
         print(f"  OK {rel}")
+
+    if cover_full:
+        page = _cover_full_page(epub_build, [rel for rel, _, _ in restored])
+        print(f"  Couverture en pleine page : {page}" if page else "  Couverture en pleine page : introuvable")
 
     out_parent = Path(out_dir) if out_dir else OUTPUT
     out_parent.mkdir(parents=True, exist_ok=True)
@@ -646,6 +717,8 @@ def main() -> None:
         choices=["epub", "pdf", "both"],
         help="Format du livre restauré : epub, pdf (nécessite Calibre) ou both (les deux)",
     )
+    p_dec.add_argument("--cover-full", action="store_true",
+                       help="Couverture en pleine page (le reste du livre reste identique à l'original)")
 
     p_info = sub.add_parser("info", help="Métadonnées notice")
     p_info.add_argument("input")
@@ -666,6 +739,7 @@ def main() -> None:
             Path(args.input),
             out_dir=Path(args.out) if args.out else None,
             output_format=args.format,
+            cover_full=args.cover_full,
         )
     elif args.command == "info":
         info(Path(args.input))

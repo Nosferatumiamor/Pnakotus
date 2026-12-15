@@ -615,6 +615,15 @@ class ModePanel(QWidget):
             self.decode_format_combo = QComboBox()
             self.decode_format_combo.currentIndexChanged.connect(self._on_decode_format_changed)
             decode_fmt_layout.addWidget(self.decode_format_combo)
+            self.cb_cover_full = QCheckBox(tr("Couverture en pleine page"))
+            self.cb_cover_full.setToolTip(
+                tr("TRACE-E : la page de couverture est refaite pour remplir l'écran.\n"
+                   "Le reste du livre reste identique à l'original. Décoché : livre rendu tel quel.")
+            )
+            self.cb_cover_full.setChecked(bool(load_config().get("decode_trace_e_cover_full", False)))
+            self.cb_cover_full.toggled.connect(self._on_cover_full_toggled)
+            self.cb_cover_full.setVisible(False)
+            decode_fmt_layout.addWidget(self.cb_cover_full)
             self.decode_format_holder.setVisible(False)
             side.addWidget(self.decode_format_holder)
             self._decode_format_cfg_key: str | None = None
@@ -830,7 +839,14 @@ class ModePanel(QWidget):
         self._queue_snapshot = None
         self.refresh()                  # les lignes sans choix propre affichent la nouvelle sortie par défaut
 
+    def _on_cover_full_toggled(self, on: bool) -> None:
+        cfg = load_config()
+        cfg["decode_trace_e_cover_full"] = bool(on)
+        save_config(cfg)
+
     def _update_decode_format_sidebar(self, codec: str | None) -> None:
+        if getattr(self, "cb_cover_full", None) is not None:
+            self.cb_cover_full.setVisible(codec == "TRACE-E")
         holder = getattr(self, "decode_format_holder", None)
         combo = getattr(self, "decode_format_combo", None)
         if holder is None or combo is None:

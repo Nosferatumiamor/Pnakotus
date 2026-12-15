@@ -548,7 +548,7 @@ def build_epub(layout: dict, image_for_src: dict[str, str], oebps: Path, title: 
            "h2{text-align:center;margin:2em 0 .6em;page-break-before:always}"
            ".fig{text-align:center;margin:.8em 0}.fig img{max-width:100%}"
            "body.illus{margin:0;padding:0}"
-           ".full{text-align:center;margin:0;padding:0;height:100vh;width:100%;page-break-before:always}"
+           ".full{text-align:center;margin:0;padding:0;height:100vh;width:100%;overflow:hidden}"
            ".full svg{display:block;width:100%;height:100%}"
            ".full img{max-width:100%;max-height:100vh;display:block;margin:0 auto}")
     (oebps / "style.css").write_text(css, encoding="utf-8")

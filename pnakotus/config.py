@@ -82,6 +82,7 @@ def default_config() -> dict[str, Any]:
         "trace_c_refresh_text_if_vlm": True,
         "decode_book_format": "epub",
         "decode_trace_b_format": "both",
+        "decode_trace_e_cover_full": False,
         "decode_admin_format": "pdf",
     }
 

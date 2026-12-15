@@ -887,6 +887,8 @@ def decode_file(file_id: int, file_row: dict, log: LogFn | None = None, mode: st
             py, str(codec_script("trace_e", "trace_e.py")), "decode", str(src),
             "--out", str(out_dir), "--format", book_format,
         ]
+        if cfg.get("decode_trace_e_cover_full"):
+            cmd.append("--cover-full")
     elif codec == "TRACE-V":
         cmd = [py, str(codec_script("trace_v", "trace_v.py")), "decode", str(src), "--out", str(out_dir)]
     elif codec == "TRACE-X":
