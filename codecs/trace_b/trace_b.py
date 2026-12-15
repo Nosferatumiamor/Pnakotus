@@ -889,7 +889,8 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
 
     print("\nEPUB rebuilt:", epub)
 
-    if output_format == "pdf" and layout is not None:
+    keep_epub = output_format == "both"     # PDF + EPUB : l'EPUB reste à côté du PDF
+    if output_format in ("pdf", "both") and layout is not None:
         # fac-similé : chaque page à sa taille, chaque ligne et chaque image à sa place d'origine
         pdf = out_dir / f"{trace.stem}_restored.pdf"
         by_stem = {Path(src).stem: src for pg in layout["pages"] for src, *_ in pg["imgs"]}
@@ -900,13 +901,15 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
             if src and not m.get("banned") and f.is_file():
                 image_for_src[src] = f.relative_to(tmp).as_posix()
         facsimile.render_pdf(layout, image_for_src, tmp, pdf, TYPST)
-        epub.unlink()
+        if not keep_epub:
+            epub.unlink()
         print(f"\nPDF (mise en page d'origine) : {pdf}")
         return pdf
-    if output_format == "pdf":
+    if output_format in ("pdf", "both"):
         pdf = out_dir / f"{trace.stem}_restored.pdf"
-        epub_to_pdf(epub, pdf, label="TRACE-B")
-        epub.unlink()
+        epub_to_pdf(epub, pdf, label="TRACE-B")       # ancienne notice sans mise en page : via Calibre
+        if not keep_epub:
+            epub.unlink()
         print(f"\nPDF : {pdf}")
         return pdf
     return epub
@@ -983,8 +986,8 @@ def main():
     parser.add_argument(
         "--format",
         default="epub",
-        choices=["epub", "pdf"],
-        help="Decode : format du livre restauré (pdf nécessite Calibre)",
+        choices=["epub", "pdf", "both"],
+        help="Decode : livre restauré en epub, pdf (fac-similé de la mise en page d'origine) ou both (les deux)",
     )
     args = parser.parse_args()
 

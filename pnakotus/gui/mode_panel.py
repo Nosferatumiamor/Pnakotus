@@ -122,8 +122,16 @@ CODEC_CHOICE_PENDING = frozenset({"B ou D", "B/D/C"})
 IMAGE_SWITCHABLE_CODECS = frozenset({"TRACE-I", "TRACE-C"})
 
 DECODE_FORMAT_OPTIONS: dict[str, tuple[str, list[tuple[str, str]]]] = {
-    "TRACE-B": ("decode_book_format", [("EPUB", "epub"), (tr("PDF (Calibre)"), "pdf")]),
-    "TRACE-E": ("decode_book_format", [("EPUB", "epub"), (tr("PDF (Calibre)"), "pdf")]),
+    "TRACE-B": ("decode_trace_b_format", [
+        (tr("PDF + EPUB"), "both"),
+        (tr("PDF (mise en page d'origine)"), "pdf"),
+        ("EPUB", "epub"),
+    ]),
+    "TRACE-E": ("decode_book_format", [
+        ("EPUB", "epub"),
+        (tr("PDF (Calibre)"), "pdf"),
+        (tr("EPUB + PDF (Calibre)"), "both"),
+    ]),
     "TRACE-D": ("decode_admin_format", [("PDF", "pdf"), ("DOCX", "docx")]),
 }
 
@@ -834,7 +842,13 @@ class ModePanel(QWidget):
         idx = combo.findData(fmt_val)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.blockSignals(False)
-        if codec in ("TRACE-B", "TRACE-E"):
+        if codec == "TRACE-B":
+            combo.setToolTip(
+                tr("PDF : fac-similé refait avec la mise en page d'origine.\n"
+                "EPUB : livre reconstruit depuis cette mise en page.\n"
+                "PDF + EPUB : les deux, depuis la même notice.")
+            )
+        elif codec == "TRACE-E":
             combo.setToolTip(
                 tr("Livre restauré en EPUB ou converti en PDF.\n"
                 "PDF nécessite Calibre (ebook-convert).")
@@ -2448,8 +2462,11 @@ class ModePanel(QWidget):
         if f.get("state") == "work" or f.get("entry_kind") == ENTRY_FOLDER:
             return None
         name = str(f.get("name") or f.get("full_path") or "")
-        if Path(name).suffix.lower() == ".pdf" and codec in ("TRACE-B", "TRACE-D", "TRACE-C"):
+        suffix = Path(name).suffix.lower()
+        if suffix == ".pdf" and codec in ("TRACE-B", "TRACE-D", "TRACE-C"):
             return "pdf"
+        if suffix == ".epub" and codec in ("TRACE-E", "TRACE-B"):
+            return "epub"
         if f.get("codec_user_chosen") and codec in ("TRACE-B", "TRACE-D"):
             return "book"
         return None
@@ -2531,6 +2548,7 @@ class ModePanel(QWidget):
             "TRACE-D": "D",
             "TRACE-I": "I",
             "TRACE-C": "C",
+            "TRACE-E": "E",
         }
         type_letter = type_map.get(codec)
         if not type_letter:

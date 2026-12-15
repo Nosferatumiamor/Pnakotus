@@ -478,7 +478,7 @@ def _expected_decode_output(
     }
     if codec in ("TRACE-B", "TRACE-E"):
         fmt = output_format or "epub"
-        book_ext = "pdf" if fmt == "pdf" else "epub"
+        book_ext = "pdf" if fmt in ("pdf", "both") else "epub"
         ext_map[codec] = f"{stem}_restored.{book_ext}"
     elif codec == "TRACE-D":
         fmt = output_format or "pdf"
@@ -822,6 +822,8 @@ def decode_file(file_id: int, file_row: dict, log: LogFn | None = None, mode: st
 
     cfg = load_config()
     book_format = str(cfg.get("decode_book_format", "epub"))
+    if codec == "TRACE-B":                      # TRACE-B a son propre réglage : PDF fac-similé + EPUB par défaut
+        book_format = str(cfg.get("decode_trace_b_format", "both"))
     admin_format = str(cfg.get("decode_admin_format", "pdf"))
 
     pre_out_path: Path | None = None

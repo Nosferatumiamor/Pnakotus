@@ -501,12 +501,13 @@ def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub"
 
     print(f"\nEPUB restauré : {epub_out}")
 
-    if output_format == "pdf":
+    if output_format in ("pdf", "both"):
         from pnakotus.epub_convert import epub_to_pdf
 
         pdf_out = out_parent / f"{stem}_restored.pdf"
         epub_to_pdf(epub_out, pdf_out, label="TRACE-E")
-        epub_out.unlink()
+        if output_format == "pdf":
+            epub_out.unlink()        # « both » : l'EPUB reste à côté du PDF
         print(f"\nPDF : {pdf_out}")
         return pdf_out
     return epub_out
@@ -559,8 +560,8 @@ def main() -> None:
     p_dec.add_argument(
         "--format",
         default="epub",
-        choices=["epub", "pdf"],
-        help="Format du livre restauré (pdf nécessite Calibre)",
+        choices=["epub", "pdf", "both"],
+        help="Format du livre restauré : epub, pdf (nécessite Calibre) ou both (les deux)",
     )
 
     p_info = sub.add_parser("info", help="Métadonnées notice")
