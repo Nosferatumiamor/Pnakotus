@@ -7,6 +7,12 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dest = Join-Path $Root "tools\llama.cpp"
+$LlamaTag = "b9692"
+$LlamaSha = @{
+    "llama-b9692-bin-win-cuda-12.4-x64.zip" = "a10476e348762d75464a698c2e170e814860f3d5959488cb23234e913ef50bc5"
+    "cudart-llama-bin-win-cuda-12.4-x64.zip" = "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+    "llama-b9692-bin-win-cpu-x64.zip" = "7a285e595c8c6557b53c91da7be88b9f3ff20826a565547dc08fa6c3588e0994"
+}
 $VlmDir = Join-Path $Root "tools\vlm"
 New-Item -ItemType Directory -Force -Path $Dest, $VlmDir | Out-Null
 
@@ -43,7 +49,11 @@ function Install-LlamaCudaBuild {
         try {
             Write-Host "  -> $zip"
             $out = Join-Path $Tmp $zip
-            Invoke-WebRequest -Uri "$Base/$zip" -OutFile $out
+            Invoke-WebRequest -Uri "$Base/$zip" -OutFile $out -UseBasicParsing
+            if ($LlamaSha.ContainsKey($zip)) {
+                $h = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+                if ($h -ne $LlamaSha[$zip]) { Remove-Item $out -Force; throw "empreinte SHA-256 incorrecte" }
+            }
             Expand-Archive -Path $out -DestinationPath $Dest -Force
             if ($isCuda) {
                 if ($zip -match "cuda-([\d.]+)") { $cudaVer = $Matches[1] }
@@ -58,7 +68,8 @@ function Install-LlamaCudaBuild {
 $Exe = Join-Path $Dest "llama-server.exe"
 if (-not (Test-Path $Exe)) {
     Write-Host "Telechargement llama.cpp (release GitHub, build GPU si possible)..."
-    $tag = (Invoke-RestMethod "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest").tag_name
+    # Version figée (testée avec Pnakotus) : « latest » a pointé vers une sortie sans binaires Windows
+    $tag = $LlamaTag
     $base = "https://github.com/ggml-org/llama.cpp/releases/download/$tag"
     $tmp = Join-Path $env:TEMP "pnakotus-llama-$tag"
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
