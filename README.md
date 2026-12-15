@@ -56,6 +56,8 @@ The name Pnakotus is a tribute to the Great Library imagined by H. P. Lovecraft 
 
 This is the first public release (v1.0). Behind it are two private prototypes: V1 proved the concept, V2 replaced PaperBack with Paper Data and added Linux and macOS support. This release changes the neural engines of the three core codecs.
 
+Some codecs and the user interface are still at an experimental stage, and several features and improvements are planned.
+
 I am not a professional software developer. This idea remained in my notebooks for nearly fifteen years before AI-assisted development finally made it possible to build a working prototype.
 
 The project is experimental and still contains many rough edges. The objective is to explore new ideas rather than provide a production-ready solution. It will be improved along the way.
@@ -74,6 +76,12 @@ Before encoding, the **"Aperçu du rendu…"** button shows the result of each l
 ### Bonus codecs (work, less polished)
 
 TRACE-B (books, PDF), TRACE-C (comics, manga), TRACE-D (administrative documents), TRACE-E (EPUB), TRACE-T (text and office files: txt, csv, docx, xlsx, pptx, odt…, lossless). TRACE-X (shared dictionary across notices) is experimental and off by default. TRACE-C's optional tools are installed only on request (comics pack).
+
+### Not everything is AI
+
+Some formats rely on classic compression, simply because it gave the best trade-off between compression and everyday comfort. **TRACE-T** (text and office files) uses no AI at all: it is plain `xz -9e`, lossless and fast, with no model to download and no GPU. The text inside TRACE-B, TRACE-D and TRACE-E is compressed with xz as well.
+
+That is also why neural text compressors such as Nacrith were left aside: whatever they gain in size, the extra time and hardware they ask for did not feel worth it for everyday use.
 
 ### Requirements
 
