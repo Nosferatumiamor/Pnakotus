@@ -174,9 +174,14 @@ class PaperPreview(QWidget):
         self.decoded_view.setObjectName("paperHint")
         self.decoded_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.decoded_view.setWordWrap(True)
-        self.decoded_view.setMinimumWidth(150)
         self.decoded_view.setStyleSheet("background:#161616; border:1px solid #2a2a2a;")
-        body.addWidget(self.decoded_view, stretch=2)
+        self.decoded_img = CompareView()          # image décodée : clic pour l'ouvrir en grand, zoom comme ailleurs
+        self.decoded_img.expand_requested.connect(lambda: open_overlay(self.decoded_img, self))
+        self.decoded_stack = QStackedWidget()
+        self.decoded_stack.setMinimumWidth(150)
+        self.decoded_stack.addWidget(self.decoded_view)
+        self.decoded_stack.addWidget(self.decoded_img)
+        body.addWidget(self.decoded_stack, stretch=2)
         rl.addLayout(body, stretch=1)
         self._decoded: dict[str, Path] = {}       # notice → fichier décodé (aperçu)
         sl.addWidget(rest, stretch=6)
@@ -307,18 +312,16 @@ class PaperPreview(QWidget):
 
     def _show_decoded(self, out: Path | None, pending: bool = False) -> None:
         v = self.decoded_view
-        v.setPixmap(QPixmap())
+        self.decoded_stack.setCurrentWidget(v)
         if out is None:
             v.setText(tr("Decode : l'aperçu s'affiche ici") if pending or not self.restored.count() else "")
             return
         if out.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}:
-            img = load_image(out, max_side=900)
+            img = load_image(out)
             if img is not None:
-                pix = QPixmap.fromImage(img).scaled(max(60, v.width() - 8), max(60, v.height() - 8),
-                                                    Qt.AspectRatioMode.KeepAspectRatio,
-                                                    Qt.TransformationMode.SmoothTransformation)
-                v.setPixmap(pix)
-                v.setToolTip(str(out))
+                self.decoded_img.set_source(img, out.name)
+                self.decoded_img.setToolTip(tr("Clic : ouvrir en grand (zoom)") + "\n" + str(out))
+                self.decoded_stack.setCurrentWidget(self.decoded_img)
                 return
         v.setText(tr("Décodé : {0}\n(Open pour l'ouvrir)").format(out.name))
         v.setToolTip(str(out))

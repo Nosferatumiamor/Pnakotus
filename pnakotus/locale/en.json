@@ -102,6 +102,7 @@
  "Cible toute la file (hors fichiers déjà terminés) — sans surbrillance dans le tableau": "Targets the whole queue (except finished files) — no highlight in the table",
  "Cible toute la file archivable — sans surbrillance dans le tableau": "Targets the whole archivable queue — no highlight in the table",
  "Clic : Import order → Codec type → File size  ·  Clic droit : menu  ·  ↕ : inverser l'ordre": "Click: Import order → Codec type → File size  ·  Right click: menu  ·  ↕: reverse order",
+ "Clic : ouvrir en grand (zoom)": "Click: open full size (zoom)",
  "Cliquer pour agrandir — flèches pour naviguer": "Click to enlarge — arrows to navigate",
  "Cliquez une archive dans ARCHIVES": "Click an archive in ARCHIVES",
  "Cocher les pages à imprimer · cliquer pour l'afficher": "Tick the pages to print · click to show it",
