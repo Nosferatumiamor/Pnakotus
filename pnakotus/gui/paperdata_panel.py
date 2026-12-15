@@ -251,6 +251,7 @@ class PaperDataPanel(QWidget):
         self._build_actions(actions_host, restore_host)
         self._load_profiles()
         self._rebuild_inbox_table()
+        self._load_project_scans()
 
     # ── construction ─────────────────────────────────────────
 
@@ -350,8 +351,9 @@ class PaperDataPanel(QWidget):
         pdf_col.addWidget(self.cb_pdf_too)
         self.cb_pdf_scan = QCheckBox(tr("PDF au scan"))
         self.cb_pdf_scan.setChecked(bool(self._settings.get("pdf_scan", False)))
-        self.cb_pdf_scan.setToolTip(tr("Coché : chaque feuille scannée est gardée, en PDF (plus léger que l'image brute).\n"
-                                       "Décoché : les scans ne sont pas conservés (effacés à la fermeture de Pnakotus)."))
+        self.cb_pdf_scan.setToolTip(tr("Coché : chaque feuille scannée est gardée en PDF (plus léger que l'image brute).\n"
+                                       "Décoché : gardée en image BMP. Dans les deux cas, les scans restent dans le "
+                                       "projet jusqu'à « Supprimer les scans… »."))
         self.cb_pdf_scan.toggled.connect(self._on_settings_changed)
         pdf_col.addWidget(self.cb_pdf_scan)
         row.addLayout(pdf_col, stretch=2)
@@ -450,6 +452,7 @@ class PaperDataPanel(QWidget):
             (tr("Remove"), self._remove_selected_scans),
             (tr("Clear"), self.scan_list.clear_files),
             (tr("Open folder"), self._reveal_scans),
+            (tr("Supprimer les scans…"), self._delete_project_scans),
         ):
             btn = QPushButton(label)
             btn.setObjectName("paperSecondary")
@@ -520,16 +523,65 @@ class PaperDataPanel(QWidget):
             self.scan_list.add_file(p, tr("{0} pages").format(n) if n > 1 else "", fresh=fresh)
         self.refresh_status()
 
-    def cleanup_scans_on_exit(self) -> None:
-        """À la fermeture, sans « PDF au scan » : les images brutes du bouton SCAN ne sont pas conservées.
-        Seulement les scan-*.bmp de paper_scans : les PDF gardés et les scans importés à la main restent."""
-        if self.cb_pdf_scan.isChecked() or not PAPERDATA_SCANS.is_dir():
+    # ── scans du projet : gardés d'une session à l'autre, effacés seulement quand on le demande ──
+    def _load_project_scans(self) -> None:
+        """Les scans de paper_scans reviennent dans la liste au démarrage : une impression de plusieurs pages peut
+        se scanner en plusieurs fois, même d'un jour à l'autre."""
+        if PAPERDATA_SCANS.is_dir():
+            files = sorted((p for p in PAPERDATA_SCANS.iterdir() if p.is_file() and is_scan(p)),
+                           key=lambda p: p.stat().st_mtime)
+            if files:
+                self.add_scans([str(p) for p in files])
+
+    @staticmethod
+    def _in_project(p: Path) -> bool:
+        try:
+            return Path(p).resolve().parent == PAPERDATA_SCANS.resolve()
+        except OSError:
+            return False
+
+    def _delete_scan_files(self, paths: list[Path], *, title: str, intro: str) -> None:
+        """Efface des scans du projet (à la corbeille), après confirmation. Jamais les scans importés d'ailleurs."""
+        from pnakotus.gui.confirm_overlay import ConfirmOverlay
+
+        mine = [p for p in paths if self._in_project(p) and p.is_file()]
+        if not mine:
+            self.log.emit("info", tr("Aucun scan du projet à supprimer (les scans importés d'ailleurs ne sont "
+                                     "jamais effacés : « Remove » les retire seulement de la liste)"))
             return
-        for p in PAPERDATA_SCANS.glob("scan-*.bmp"):
-            try:
-                p.unlink()
-            except OSError:
-                pass
+        size = sum(p.stat().st_size for p in mine)
+
+        def answer(ok: bool) -> None:
+            if not ok:
+                return
+            from pnakotus.gui.fs_trash import to_trash
+
+            left = to_trash(mine)
+            gone = [p for p in mine if p not in left]
+            self.scan_list.remove_paths(gone)
+            self.refresh_status()
+            self.log.emit("ok", tr('{0} scan(s) mis à la corbeille ({1})').format(len(gone), _fmt_size(size)))
+            if left:
+                self.log.emit("warn", tr('{0} scan(s) ouvert(s) ailleurs, gardé(s) : {1}').format(
+                    len(left), ", ".join(p.name for p in left)))
+
+        ConfirmOverlay(
+            self, title,
+            tr('{0}\n\n{1} fichier(s), {2}. Vérifiez que vous n\'en avez plus besoin : une impression qui n\'est '
+               'pas encore entièrement restaurée ne pourra plus l\'être sans rescanner ses feuilles.\n\n'
+               'Ils partent à la corbeille de Windows.').format(intro, len(mine), _fmt_size(size)),
+            level="strong", yes=tr('Supprimer ({0})').format(_fmt_size(size)), no=tr("Annuler"), on_answer=answer)
+
+    def _delete_project_scans(self) -> None:
+        files = [p for p in PAPERDATA_SCANS.iterdir() if p.is_file()] if PAPERDATA_SCANS.is_dir() else []
+        self._delete_scan_files(
+            files, title=tr("Supprimer les scans du projet"),
+            intro=tr("Vous allez effacer tous les scans de votre projet (dossier paper_scans)."))
+
+    def _delete_selected_scans(self) -> None:
+        self._delete_scan_files(
+            self._selected_scans(), title=tr("Supprimer des scans"),
+            intro=tr("Vous allez effacer les scans choisis du disque, pas seulement de la liste."))
 
     def _scan_to_pdf(self, bmp: Path) -> Path:
         """PDF au scan : la feuille gardée en PDF (image sans perte, à sa taille A4), l'image brute effacée."""
@@ -986,6 +1038,11 @@ class PaperDataPanel(QWidget):
         b.setEnabled(bool(pdfs))
         menu.addSeparator()
         menu.addAction(tr("Remove"), self._remove_selected_scans)
+        n_mine = sum(1 for p in sel if self._in_project(p))
+        d = menu.addAction(tr('Supprimer le fichier ({0})').format(n_mine), self._delete_selected_scans)
+        d.setEnabled(n_mine > 0)
+        d.setToolTip(tr("Efface le scan du disque (corbeille). Les scans importés d'ailleurs ne sont jamais effacés."))
+        menu.setToolTipsVisible(True)
         return menu
 
     def _print_pdfs(self, pdfs: list[Path]) -> None:
