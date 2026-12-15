@@ -15,6 +15,10 @@ param(
   [switch]$List
 )
 
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8   # Pnakotus lit la sortie en UTF-8 (accents)
+trap { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+
 $dm = New-Object -ComObject WIA.DeviceManager
 $infos = @($dm.DeviceInfos)
 if ($List -or -not $Out) {
@@ -61,8 +65,12 @@ foreach ($p in $item.Properties) {
   if ($p.PropertyID -in 6147, 6148, 6151, 6152, 4103, 6154, 6155) { Write-Host "$($p.Name) = $($p.Value)" }
 }
 
+# Chemin absolu tel quel, relatif depuis le dossier courant (Join-Path collait l'absolu derrière le dossier courant)
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+New-Item -ItemType Directory -Force -Path (Split-Path $Out -Parent) | Out-Null
 if (Test-Path $Out) { Remove-Item $Out }
 Write-Host "Numérisation à $Dpi dpi…"
 $image = $item.Transfer('{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}') # BMP
-$image.SaveFile((Join-Path (Get-Location) $Out))
+$image.SaveFile($Out)
+if (-not (Test-Path $Out)) { throw "Le scanner a numérisé, mais l'image n'a pas pu être enregistrée dans $Out" }
 Write-Host "Écrit : $Out ($($image.Width) x $($image.Height) px, $($image.PixelDepth) bits)"
