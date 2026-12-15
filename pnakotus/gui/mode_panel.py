@@ -325,13 +325,13 @@ class ModePanel(QWidget):
         bar.addWidget(self.spin_workers)
         root.addLayout(bar)
 
-        col_count = 11
+        col_count = 12
         if self._encode_cols:
             headers = ["", "Type", "Name", "File", "Size", "Notice", "Codec",
-                       "Quality", "State", "Ratio", ""]
+                       "Quality", "State", "Ratio", "Output", ""]
         else:
             headers = ["", "Type", "Name", "File", "Notice", "Restauré", "Codec",
-                       "Quality", "State", "Info", ""]
+                       "Quality", "State", "Info", "Output", ""]
         self.table = FileQueueTable(0, col_count)
         self.table.rank_column = COL_MOVE
         self.table.row_reorder_requested.connect(self._on_table_row_reorder)
@@ -383,6 +383,7 @@ class ModePanel(QWidget):
             self._col("quality"): 104,
             self._col("state"): 58,
             self._col("info"): 54,
+            self._col("output"): 104,
         }
         for col, width in interactive_widths.items():
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
@@ -391,8 +392,13 @@ class ModePanel(QWidget):
         self.table.setColumnHidden(COL_PATH, True)
         if self._encode_cols:
             # TO ENCODE : le type se lit dans le codec ; poids de la notice et ratio sont dans ENCODED
-            for col in (COL_TYPE, self._col("notice"), self._col("info")):
+            for col in (COL_TYPE, self._col("notice"), self._col("info"), self._col("output")):
                 self.table.setColumnHidden(col, True)
+        else:
+            out_hdr = self.table.horizontalHeaderItem(self._col("output"))
+            if out_hdr is not None:
+                out_hdr.setToolTip(tr("Format du fichier restauré, ligne par ligne.\n"
+                                      "Sans choix sur la ligne : la sortie par défaut, à droite."))
         self.table.itemSelectionChanged.connect(self._on_select)
         self.table.cellClicked.connect(self._on_table_cell_clicked)
         self.table.cellPressed.connect(lambda r, _c: self._unfresh_row(r))
@@ -604,7 +610,7 @@ class ModePanel(QWidget):
             decode_fmt_layout = QVBoxLayout(self.decode_format_holder)
             decode_fmt_layout.setContentsMargins(0, 0, 0, 0)
             decode_fmt_layout.setSpacing(4)
-            self.decode_format_label = QLabel(tr("FORMAT DE SORTIE"))
+            self.decode_format_label = QLabel(tr("SORTIE PAR DÉFAUT"))
             decode_fmt_layout.addWidget(self.decode_format_label)
             self.decode_format_combo = QComboBox()
             self.decode_format_combo.currentIndexChanged.connect(self._on_decode_format_changed)
@@ -821,6 +827,8 @@ class ModePanel(QWidget):
         cfg = load_config()
         cfg[cfg_key] = str(fmt)
         save_config(cfg)
+        self._queue_snapshot = None
+        self.refresh()                  # les lignes sans choix propre affichent la nouvelle sortie par défaut
 
     def _update_decode_format_sidebar(self, codec: str | None) -> None:
         holder = getattr(self, "decode_format_holder", None)
@@ -1575,7 +1583,8 @@ class ModePanel(QWidget):
             "quality": 7,
             "state": 8,
             "info": 9,
-            "remove": 10,
+            "output": 10,
+            "remove": 11,
         }[name]
 
     def _row_file_id(self, row: int) -> int | None:
@@ -2129,6 +2138,52 @@ class ModePanel(QWidget):
             "ui_mode": self._quality_ui_mode_for_row(file_row),
             "codec": codec,
         }
+
+    def _ensure_output_cell(self, row: int, file_id: int, f: dict) -> None:
+        """DECODE : menu du format de sortie de la ligne (livres, documents) ; « — » pour les autres codecs."""
+        col = self._col("output")
+        spec = DECODE_FORMAT_OPTIONS.get(f.get("codec") or "")
+        if not spec or f.get("entry_kind") == ENTRY_FOLDER:
+            self.table.removeCellWidget(row, col)
+            self.table.setItem(row, col, QTableWidgetItem("—"))
+            return
+        cfg_key, options = spec
+        chosen = f.get("output_format")
+        value = chosen or load_config().get(cfg_key, options[0][1])
+        busy = f.get("state") == "work"
+        widget = self.table.cellWidget(row, col)
+        if not (isinstance(widget, QComboBox) and widget.property("file_id") == file_id):
+            widget = QComboBox()
+            widget.setFocusPolicy(Qt.NoFocus)
+            for label, data in options:
+                widget.addItem(label, data)
+            widget.setProperty("file_id", file_id)
+            widget.activated.connect(lambda _i, cb=widget: self._on_row_output_activated(cb))
+            self.table.setItem(row, col, QTableWidgetItem(""))
+            self.table.setCellWidget(row, col, widget)
+        widget.blockSignals(True)
+        idx = widget.findData(value)
+        widget.setCurrentIndex(idx if idx >= 0 else 0)
+        widget.blockSignals(False)
+        widget.setEnabled(not busy)
+        widget.setToolTip(tr("Choisi pour ce fichier") if chosen else tr("Sortie par défaut (réglage à droite)"))
+
+    def _on_row_output_activated(self, combo: QComboBox) -> None:
+        if self._building:
+            return
+        file_id = combo.property("file_id")
+        fmt = combo.currentData()
+        if file_id is None or not fmt:
+            return
+        current = self._files_by_id().get(int(file_id), {})
+        if current.get("state") == "work":
+            return
+        fields: dict = {"output_format": fmt}
+        if current.get("state") in ("done", "error", "failed"):
+            fields.update(state="queue", error=None)     # nouvelle sortie : à redécoder
+        update_file(int(file_id), mode=self.queue_mode, **fields)
+        self._queue_snapshot = None
+        self.refresh()
 
     def _ensure_quality_cell(
         self,
@@ -2737,6 +2792,8 @@ class ModePanel(QWidget):
                 all_files,
                 files_by_id,
             )
+            if not self._encode_cols:
+                self._ensure_output_cell(row, int(fid), f)
 
             state = f.get("state", "queue")
             state_label = STATE_LABELS.get(state, state)
@@ -3381,7 +3438,7 @@ class ModePanel(QWidget):
         f = self._files_by_id().get(fid)
         if f and f.get("entry_kind") == ENTRY_FOLDER:
             return
-        skip = {COL_MOVE, COL_NAME, self._col("remove"), self._col("quality")}
+        skip = {COL_MOVE, COL_NAME, self._col("remove"), self._col("quality"), self._col("output")}
         if col in skip:
             return
         if col == self._col("codec") and f and (
