@@ -1,0 +1,170 @@
+# Outils partagés Pnakotus — une seule copie par binaire.
+# Déposez les fichiers aux chemins indiqués (ou via l'UI « Composants » plus tard).
+# Source historique : TRACE-2026 du backup PNAK-2026.
+
+tools:
+  ffmpeg:
+    label: FFmpeg
+    description: Encodage / décodage vidéo (TRACE-V)
+    path: ffmpeg/bin/ffmpeg.exe
+    check: ffmpeg/bin/ffmpeg.exe
+    required_by: [TRACE-V]
+
+  ffprobe:
+    label: FFprobe
+    description: Métadonnées vidéo
+    path: ffmpeg/bin/ffprobe.exe
+    check: ffmpeg/bin/ffprobe.exe
+    required_by: [TRACE-V]
+
+  realesrgan:
+    label: Real-ESRGAN (ncnn-vulkan)
+    description: Upscale IA images et frames vidéo
+    path: realesrgan/realesrgan-ncnn-vulkan.exe
+    check: realesrgan/realesrgan-ncnn-vulkan.exe
+    required_by: [TRACE-I, TRACE-V, TRACE-C]
+    optional: true  # requis pour decode/régénération, pas pour encode image
+
+  rife:
+    label: RIFE (ncnn-vulkan)
+    description: Interpolation de frames (TRACE-V restore)
+    path: rife/rife-ncnn-vulkan.exe
+    check: rife/rife-ncnn-vulkan.exe
+    required_by: [TRACE-V]
+
+  poppler:
+    label: Poppler (pdftohtml)
+    description: Extraction PDF → HTML (TRACE-B)
+    path: poppler/pdftohtml.exe
+    check: poppler/pdftohtml.exe
+    required_by: [TRACE-B]
+
+  poppler_images:
+    label: Poppler (pdfimages)
+    description: Même dossier que poppler
+    path: poppler/pdfimages.exe
+    check: poppler/pdfimages.exe
+    required_by: [TRACE-B]
+
+  xz:
+    label: XZ
+    description: Compression texte (TRACE-B, TRACE-D)
+    path: xz/xz.exe
+    check: xz/xz.exe
+    required_by: [TRACE-B, TRACE-D]
+
+  zstd:
+    label: Zstandard
+    description: Momification TRACE-X
+    path: zstd/zstd.exe
+    check: zstd/zstd.exe
+    required_by: [TRACE-X]
+
+  jbig2:
+    label: JBIG2
+    description: Canvas N&B documents (TRACE-D)
+    path: jbig2/jbig2.exe
+    check: jbig2/jbig2.exe
+    required_by: [TRACE-D]
+
+  typst:
+    label: Typst
+    description: Reconstruction PDF (TRACE-D decode)
+    path: typst/typst.exe
+    check: typst/typst.exe
+    required_by: [TRACE-D]
+
+  libreoffice:
+    label: LibreOffice portable
+    description: Conversion DOCX/ODT → PDF (TRACE-D)
+    path: libreoffice/App/libreoffice/program/soffice.exe
+    check: libreoffice/App/libreoffice/program/soffice.exe
+    required_by: [TRACE-B, TRACE-D]
+
+  tesseract:
+    label: Tesseract OCR
+    description: Fallback OCR si PaddleOCR absent
+    path: tesseract/tesseract.exe
+    check: tesseract/tesseract.exe
+    required_by: [TRACE-D]
+    optional: true
+
+  imagemagick:
+    label: ImageMagick
+    description: "Optionnel — non utilisé par les codecs actuels"
+    path: imagemagick/magick.exe
+    check: imagemagick/magick.exe
+    required_by: []
+    optional: true
+
+
+  paper-data:
+    label: Paper Data
+    description: Pages denses à imprimer et relecture des scans (onglet PAPER DATA, Node.js requis)
+    path: paper-data/paperdata-files.mjs
+    check: paper-data/paperdata-files.mjs
+    required_by: [PNAKOTUS]
+
+  calibre:
+    label: Calibre (ebook-convert)
+    description: EPUB/MOBI → PDF pour TRACE-B (LibreOffice ne lit pas l'EPUB)
+    path: calibre/ebook-convert.exe
+    check: calibre/ebook-convert.exe
+    required_by: [TRACE-B]
+    optional: true
+
+  llama_server:
+    label: llama-server (VLM)
+    description: Serveur vision OpenAI-compatible pour OCR bulles TRACE-C (remplace LM Studio)
+    path: llama.cpp/llama-server.exe
+    check: llama.cpp/llama-server.exe
+    required_by: [TRACE-C]
+    optional: true
+    setup: scripts/setup_vlm.ps1
+
+  vlm_gemma4:
+    label: Gemma 4 E2B Vision
+    description: Modele vision ~4.6 Go (Q8_0) + mmproj pour OCR bulles TRACE-C
+    path: vlm/gemma-4-E2B-it-Q8_0.gguf
+    check: vlm/gemma-4-E2B-it-Q8_0.gguf
+    required_by: [TRACE-C]
+    optional: true
+    setup: scripts/setup_vlm.ps1
+
+  msillm:
+    label: MS-ILLM q1-q3 + YuNet + paumes
+    description: Moteur TRACE-I v3 — code NeuralCompression (MIT), poids msillm_target_*.ckpt (CC-BY-NC), visages YuNet (MIT), mains MediaPipe palm (Apache-2.0)
+    path: msillm/hub/checkpoints/msillm_target_0.07bpp.ckpt
+    check: msillm/hub/checkpoints/msillm_target_0.07bpp.ckpt
+    required_by: [TRACE-I, TRACE-B, TRACE-C, TRACE-D, TRACE-E]
+
+  moss_audio:
+    label: MOSS-Audio-Tokenizer-Nano
+    description: Codec audio de TRACE-A et de l'audio TRACE-V (remplace EnCodec) — OpenMOSS, Apache 2.0
+    path: moss_audio/model-00001-of-00001.safetensors
+    check: moss_audio/model-00001-of-00001.safetensors
+    required_by: [TRACE-A, TRACE-V]
+
+  flashvsr:
+    label: FlashVSR v1.1 (Ultra Fast)
+    description: Agrandissement x4 de TRACE-V (remplace ESRGAN) — code lihaoyun6/ComfyUI-FlashVSR_Ultra_Fast, poids JunhaoZhuang/FlashVSR-v1.1 (Apache 2.0)
+    path: flashvsr/models/FlashVSR-v1.1/diffusion_pytorch_model_streaming_dmd.safetensors
+    check: flashvsr/models/FlashVSR-v1.1/diffusion_pytorch_model_streaming_dmd.safetensors
+    required_by: [TRACE-V]
+    optional: true
+
+  sam2:
+    label: SAM 2.1 (hiera small)
+    description: Segmentation bulles TRACE-C — checkpoint + pip install -e tools/sam2
+    path: sam2/checkpoints/sam2.1_hiera_small.pt
+    check: sam2/checkpoints/sam2.1_hiera_small.pt
+    required_by: [TRACE-C]
+    setup: codecs/trace_c/setup_sam2.ps1
+
+  manga_image_translator:
+    label: manga-image-translator (LaMa)
+    description: Inpaint encre résiduelle TRACE-C — clone + scripts/setup_mit.ps1
+    path: manga-image-translator/manga_translator/__main__.py
+    check: manga-image-translator/manga_translator/__main__.py
+    required_by: [TRACE-C]
+    setup: scripts/setup_mit.ps1

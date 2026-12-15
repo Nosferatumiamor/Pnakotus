@@ -1,0 +1,9 @@
+# TRACE-C — dépendances pip (en plus de requirements.txt racine)
+# Install : .venv\Scripts\pip install -r codecs\trace_c\requirements-trace-c.txt
+# Puis : codecs\trace_c\setup_sam2.ps1 et scripts\setup_mit.ps1
+#
+# Surya 0.20+ exige pydantic>=2.10 (via pydantic-settings) — voir requirements.txt racine
+
+easyocr>=1.7.0
+surya-ocr>=0.4.0
+pydantic-settings>=2.0

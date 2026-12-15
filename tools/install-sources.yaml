@@ -1,0 +1,203 @@
+# Sources d'installation des outils externes (builds Windows x64 ; Linux et macOS : asset_linux / asset_macos,
+# sinon gestionnaire de paquets du système, voir docs/INSTALL.md).
+# Consommé par scripts/install_tools.py — voir docs/INSTALL.md
+#
+# pack : core (toujours installé), video (TRACE-V), comics (outils avancés TRACE-C), office (outils manuels).
+# Versions figées (tag, ref de commit) et empreintes sha256 quand elles sont connues : un fichier qui ne
+# correspond pas est refusé.
+
+tools:
+  ffmpeg:
+    type: zip
+    url: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+    dest: tools/ffmpeg
+  ffprobe:
+    type: skip
+    note: "Inclus dans le zip ffmpeg (tools/ffmpeg/bin/)."
+
+  zstd:
+    type: zip
+    url: https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-v1.5.7-win64.zip
+    dest: tools/zstd
+    pick: zstd.exe
+
+  typst:
+    type: github_release
+    repo: typst/typst
+    tag: v0.14.2
+    asset_contains: x86_64-pc-windows-msvc
+    dest: tools/typst
+    pick: typst.exe
+
+  poppler:
+    type: github_release
+    repo: oschwartz10612/poppler-windows
+    tag: v25.12.0-0
+    asset_contains: Release
+    dest: tools/poppler
+    pick_dir: Library/bin
+
+  realesrgan:
+    type: github_release
+    # archive « 20220424 » du dépôt principal : binaire + models/ (realesrgan-x4plus) ;
+    # celles de Real-ESRGAN-ncnn-vulkan n'ont pas les modèles
+    repo: xinntao/Real-ESRGAN
+    tag: v0.2.5.0
+    asset_contains: ncnn-vulkan-20220424-windows.zip
+    asset_linux: ncnn-vulkan-20220424-ubuntu.zip
+    asset_macos: ncnn-vulkan-20220424-macos.zip
+    dest: tools/realesrgan
+    pack: video
+    check: realesrgan-ncnn-vulkan.exe  # archive entière : modèles et DLL à côté du binaire
+
+  rife:
+    type: github_release
+    repo: nihui/rife-ncnn-vulkan
+    tag: "20221029"
+    pack: video
+    asset_contains: windows.zip
+    asset_linux: ubuntu.zip
+    asset_macos: macos.zip
+    dest: tools/rife
+    check: rife-ncnn-vulkan.exe  # archive entière : modèles et DLL à côté du binaire
+
+  msillm:
+    type: git
+    # TRACE-I v3 : code NeuralCompression (MIT) + poids MS-ILLM q1-q3 (CC-BY-NC) + visages YuNet (MIT)
+    repo: https://github.com/facebookresearch/NeuralCompression.git
+    ref: 3f122808255a2278eea049119367eb3abc434862
+    dest: tools/msillm/hub/facebookresearch_NeuralCompression_main
+    check: hubconf.py
+    required_by: [TRACE-I, TRACE-B, TRACE-C, TRACE-D, TRACE-E]
+    files:
+      - url: https://dl.fbaipublicfiles.com/NeuralCompression/2023-muckley-msillm/msillm_target_0.035bpp.ckpt
+        to: tools/msillm/hub/checkpoints/msillm_target_0.035bpp.ckpt
+        sha256: 1acd0c3e5234a6e85fd921383ab837bd3950bae9854a88579506740d3c5664e8
+      - url: https://dl.fbaipublicfiles.com/NeuralCompression/2023-muckley-msillm/msillm_target_0.07bpp.ckpt
+        to: tools/msillm/hub/checkpoints/msillm_target_0.07bpp.ckpt
+        sha256: b38c27b43310787493907ca992a380fc482b53f6b2f68210f057852f4e480d2d
+      - url: https://dl.fbaipublicfiles.com/NeuralCompression/2023-muckley-msillm/msillm_target_0.14bpp.ckpt
+        to: tools/msillm/hub/checkpoints/msillm_target_0.14bpp.ckpt
+        sha256: e7d05b636b120db5b420d378545ebb0b77669e86a8348eeb9c94fbe30db8394d
+      - url: https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+        to: tools/msillm/face_detection_yunet_2023mar.onnx
+        sha256: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+      # mains (paumes) MediaPipe via OpenCV Zoo, Apache-2.0, 3,9 Mo
+      - url: https://github.com/opencv/opencv_zoo/raw/main/models/palm_detection_mediapipe/palm_detection_mediapipe_2023feb.onnx
+        to: tools/msillm/palm_detection_mediapipe_2023feb.onnx
+        sha256: 78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c
+
+  flashvsr:
+    type: git
+    # TRACE-V : agrandissement x4 (remplace ESRGAN, gardé en secours). Code Ultra Fast (MIT), poids Apache 2.0, ~7 Go
+    repo: https://github.com/lihaoyun6/ComfyUI-FlashVSR_Ultra_Fast.git
+    ref: 4820b3f02347bddcbbb9a5a85ab7638fe976366e
+    dest: tools/flashvsr/flashvsr_uf
+    pack: video
+    required_by: [TRACE-V]
+    files:
+      - url: https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/resolve/main/LQ_proj_in.ckpt
+        to: tools/flashvsr/models/FlashVSR-v1.1/LQ_proj_in.ckpt
+        sha256: d6d011cdaaba6a52645086caa08fa04124e746f6ca568140a24007591142bfd2
+      - url: https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/resolve/main/TCDecoder.ckpt
+        to: tools/flashvsr/models/FlashVSR-v1.1/TCDecoder.ckpt
+        sha256: e224bdcf2f52745cbf4d393ff5374c2ba09e90285d5d19062d2bf63b915b6161
+      - url: https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/resolve/main/Wan2.1_VAE.pth
+        to: tools/flashvsr/models/FlashVSR-v1.1/Wan2.1_VAE.pth
+        sha256: 38071ab59bd94681c686fa51d75a1968f64e470262043be31f7a094e442fd981
+      - url: https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/resolve/main/diffusion_pytorch_model_streaming_dmd.safetensors
+        to: tools/flashvsr/models/FlashVSR-v1.1/diffusion_pytorch_model_streaming_dmd.safetensors
+        sha256: bd28180edcf3446c028e32fc6b731a80bf7e4da2ab4caac3186b9499964d37be
+
+  moss_audio:
+    type: files
+    # TRACE-A / audio TRACE-V : MOSS-Audio-Tokenizer-Nano (Apache 2.0, 88 Mo), version figée
+    required_by: [TRACE-A, TRACE-V]
+    files:
+      - url: https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano/resolve/6aa02b01e445cc585582cf0ba480bc3ea6c8dd68/__init__.py
+        to: tools/moss_audio/__init__.py
+      - url: https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano/resolve/6aa02b01e445cc585582cf0ba480bc3ea6c8dd68/config.json
+        to: tools/moss_audio/config.json
+      - url: https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano/resolve/6aa02b01e445cc585582cf0ba480bc3ea6c8dd68/configuration_moss_audio_tokenizer.py
+        to: tools/moss_audio/configuration_moss_audio_tokenizer.py
+      - url: https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano/resolve/6aa02b01e445cc585582cf0ba480bc3ea6c8dd68/modeling_moss_audio_tokenizer.py
+        to: tools/moss_audio/modeling_moss_audio_tokenizer.py
+      - url: https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano/resolve/6aa02b01e445cc585582cf0ba480bc3ea6c8dd68/model.safetensors.index.json
+        to: tools/moss_audio/model.safetensors.index.json
+      - url: https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano/resolve/6aa02b01e445cc585582cf0ba480bc3ea6c8dd68/model-00001-of-00001.safetensors
+        to: tools/moss_audio/model-00001-of-00001.safetensors
+        sha256: 34d9880d805eecb21bde975202b1c256dbd0eb98c8680b9d3aeffd2bc6ac2f67
+
+  node:
+    type: zip
+    # Paper Data (impression / lecture des feuilles) : Node.js portable LTS
+    url: https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip
+    sha256: 879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53
+    dest: tools/node
+    pick: node.exe
+
+  mit_detect:
+    type: git
+    # TRACE-C : calque lettrage — détecteur de texte DBNet (code GPL-3.0 de manga-image-translator + poids)
+    repo: https://github.com/zyddnys/manga-image-translator.git
+    ref: d5a3eee4a7b7b7754b71baa2ee82309dfff468bc
+    dest: tools/manga-image-translator
+    check: manga_translator/detection/default_utils/DBNet_resnet34.py
+    required_by: [TRACE-C]
+    files:
+      - url: https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/detect-20241225.ckpt
+        to: tools/manga-image-translator/models/detection/detect-20241225.ckpt
+        sha256: 67ce1c4ed4793860f038c71189ba9630a7756f7683b1ee5afb69ca0687dc502e
+
+  jbig2:
+    type: manual
+    pack: office
+    dest: tools/jbig2
+    note: "TRACE-D, fonds noir et blanc plus compacts (sans lui : PNG). Binaire jbig2enc dans tools/jbig2/jbig2.exe"
+
+  libreoffice:
+    type: manual
+    pack: office
+    dest: tools/libreoffice
+    url: https://www.libreoffice.org/download/portable-versions/
+    note: "TRACE-D sur des fichiers Office (docx → PDF). LibreOffice portable dans tools/libreoffice/App/libreoffice/program/soffice.exe"
+
+  tesseract:
+    type: manual
+    pack: office
+    dest: tools/tesseract
+    url: https://github.com/UB-Mannheim/tesseract/wiki
+    note: "OCR de secours de TRACE-D. tools/tesseract/tesseract.exe"
+
+  calibre:
+    type: manual
+    pack: office
+    dest: tools/calibre
+    url: https://calibre-ebook.com/download_windows
+    note: "Livres MOBI/AZW et sortie PDF de TRACE-E. ebook-convert.exe dans tools/calibre/"
+
+  llama_server:
+    type: script
+    script: scripts/setup_vlm.ps1
+    required_by: [TRACE-C]
+    pack: comics
+
+  vlm_gemma4:
+    type: script
+    script: scripts/setup_vlm.ps1
+    required_by: [TRACE-C]
+    pack: comics
+
+  sam2:
+    type: script
+    pack: comics
+    script: codecs/trace_c/setup_sam2.ps1
+    required_by: [TRACE-C]
+
+  manga_image_translator:
+    type: script
+    # dépendances complètes de manga-image-translator (gommage MIT avancé) ; le code vient de mit_detect
+    script: scripts/setup_mit.ps1
+    pack: comics
+    required_by: [TRACE-C]
+

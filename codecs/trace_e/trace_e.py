@@ -1,0 +1,593 @@
+"""
+trace_e.py — TRACE-E v1 : EPUB natif (sans PDF intermédiaire)
+================================================================
+
+Pipeline encode :
+    EPUB (zip) → décompression structure OCF
+              → texte (HTML/CSS/OPF/NCX/XML) : xz, d'un seul bloc
+              → PNG/WebP/BMP/GIF lourds     : TRACE-I (.pnak)
+              → JPEG                        : stockage ou xz si gain
+              → polices / binaire           : xz
+              → notice .epnak (zip + manifest.json)
+
+Pipeline decode :
+    .epnak → manifest → décompression par entrée → reconstitution EPUB OCF
+
+Outils attendus (portable, tools/) :
+    trace_i/trace_i.py (images)
+    xz/xz.exe (fallback texte)
+
+CLI :
+    py trace_e.py encode  <fichier.epub>  [--img-mode standard]
+    py trace_e.py decode  <fichier.epnak> [--out <dir>]
+    py trace_e.py info    <fichier.epnak>
+    py trace_e.py status
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import lzma
+import shutil
+import subprocess
+import sys
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from pnakotus.paths import WORK as _WORK, codec_script, python_exe, tool as _pnak_tool, venv_python  # noqa: E402
+from pnakotus.safe_paths import safe_join  # noqa: E402
+
+TRACE_I_PY = codec_script("trace_i", "trace_i.py")
+TRACE_I_VENV = Path(python_exe())
+XZ_EXE = _pnak_tool("xz", "xz.exe")
+
+WORK = _WORK / "trace_e"
+OUTPUT = _WORK / "trace_e_out"
+WORK.mkdir(parents=True, exist_ok=True)
+OUTPUT.mkdir(parents=True, exist_ok=True)
+
+EPUB_INPUT_EXT = {".epub"}
+
+# Fichiers traités en compression sémantique (texte / markup)
+TEXT_SUFFIXES = {
+    ".html", ".xhtml", ".htm", ".css", ".opf", ".ncx", ".xml", ".svg", ".js",
+}
+# Images raster → TRACE-I si assez grosses
+IMAGE_TRACEI = {".png", ".webp", ".bmp", ".gif"}
+IMAGE_JPEG = {".jpg", ".jpeg"}
+FONT_SUFFIXES = {".ttf", ".otf", ".woff", ".woff2", ".eot"}
+
+# Images min pour TRACE-I (évite le overhead sur icônes)
+TRACEI_MIN_BYTES = 12_000
+
+EPNAK_FORMAT = "TRACE-E"
+EPNAK_VERSION = 2          # v2 : texte compressé d'un bloc (codec "xz-solid") ; les notices v1 se relisent
+SOLID_PAYLOAD = "payload/text.xz"
+
+
+def run(cmd: list, cwd: Path | None = None, timeout: int | None = None) -> subprocess.CompletedProcess:
+    cmd = list(cmd)
+    if cmd and cmd[0] in ("py", "python", "pythonw"):
+        cmd[0] = str(python_exe())
+    print("RUN:", *cmd)
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        check=True,
+        timeout=timeout,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+
+
+def _xz_compress(data: bytes) -> bytes:
+    try:
+        return lzma.compress(data, preset=6)
+    except Exception:
+        pass
+    if XZ_EXE.is_file():
+        r = subprocess.run(
+            [str(XZ_EXE), "-6", "-c", "-"],
+            input=data,
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+        if r.returncode == 0 and r.stdout:
+            return r.stdout
+    return lzma.compress(data, preset=6)
+
+
+def _xz_decompress(data: bytes) -> bytes:
+    try:
+        return lzma.decompress(data)
+    except Exception:
+        pass
+    if XZ_EXE.is_file():
+        r = subprocess.run(
+            [str(XZ_EXE), "-d", "-c", "-"],
+            input=data,
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+        if r.returncode == 0 and r.stdout:
+            return r.stdout
+    return lzma.decompress(data)
+
+
+_TRACE_I_MODULE = None
+
+
+def _load_trace_i_module():
+    global _TRACE_I_MODULE
+    if _TRACE_I_MODULE is not None:
+        return _TRACE_I_MODULE
+    if not TRACE_I_PY.is_file():
+        raise RuntimeError("TRACE-I non disponible")
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pnak_trace_i", TRACE_I_PY)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Impossible de charger trace_i.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _TRACE_I_MODULE = mod
+    return mod
+
+
+def _tracei_compress_file(img_path: Path, work: Path, mode: str) -> tuple[bytes, str]:
+    """Compresse une image via TRACE-I. Retourne (payload, codec_tag)."""
+    if not TRACE_I_PY.is_file():
+        return img_path.read_bytes(), "store"
+
+    out_dir = work / f"ti_{img_path.stem}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.run(
+            # pleine taille : les images de livres sont petites (couvertures avec du texte) ; réduites à
+            # ×0,7 comme une photo, le texte devenait illisible pour 1 à 2 Ko de gagnés
+            [str(TRACE_I_VENV), str(TRACE_I_PY), "encode", str(img_path),
+             "--mode", mode, "--out", str(out_dir), "--pleine-taille"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            timeout=180,
+            check=False,
+        )
+        pnaks = list(out_dir.glob("*.pnak"))
+        if pnaks and pnaks[0].stat().st_size > 10:
+            return pnaks[0].read_bytes(), "pnak"
+    except Exception as exc:
+        print(f"  ⚠  TRACE-I ({img_path.name}) : {exc}")
+    raw = img_path.read_bytes()
+    xz = _xz_compress(raw)
+    if len(xz) < len(raw):
+        return xz, "xz"
+    return raw, "store"
+
+
+def _tracei_decompress_to_path(payload: bytes, work: Path, out_path: Path) -> None:
+    ti = _load_trace_i_module()
+    tmp_pnak = work / f"_dec_{id(payload)}.pnak"
+    tmp_pnak.write_bytes(payload)
+    try:
+        info = ti.load_pnak(tmp_pnak)
+        img = ti.decode_full(info)       # taille d'origine, visages recollés au bon endroit
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        suf = out_path.suffix.lower()
+        if suf in (".jpg", ".jpeg"):
+            img.convert("RGB").save(out_path, "JPEG", quality=95)
+        elif suf == ".webp":
+            img.save(out_path, "WEBP", quality=95)
+        else:
+            img.save(out_path, "PNG")
+    finally:
+        tmp_pnak.unlink(missing_ok=True)
+
+
+def _classify_member(name: str, size: int) -> str:
+    low = name.lower()
+    if low == "mimetype":
+        return "mimetype"
+    suf = Path(low).suffix
+    if suf in TEXT_SUFFIXES:
+        return "text"
+    if suf in IMAGE_TRACEI:
+        return "image_tracei" if size >= TRACEI_MIN_BYTES else "binary"
+    if suf in IMAGE_JPEG:
+        # comme les autres images : TRACE-I si l'image est assez grosse (gardé seulement si plus petit)
+        return "image_tracei" if size >= TRACEI_MIN_BYTES else "jpeg"
+    if suf in FONT_SUFFIXES:
+        return "binary"
+    return "binary"
+
+
+def _unpack_epub(epub: Path, dest: Path) -> list[dict]:
+    """Extrait l'EPUB et retourne la liste des membres (hors répertoires)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    members: list[dict] = []
+    with zipfile.ZipFile(epub, "r") as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            rel = info.filename.replace("\\", "/")
+            out = safe_join(dest, rel)                 # EPUB piégé : pas d'écriture hors du dossier
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(z.read(info.filename))
+            members.append({
+                "path": rel,
+                "size": info.file_size,
+                "zip_compress": info.compress_type,
+            })
+    return members
+
+
+def _xz_baseline(raw: bytes) -> tuple[bytes, str]:
+    xz = _xz_compress(raw)
+    if len(xz) < len(raw):
+        return xz, "xz"
+    return raw, "store"
+
+
+def _compress_entry(
+    src_file: Path,
+    category: str,
+    work: Path,
+    *,
+    img_mode: str,
+) -> tuple[bytes, str]:
+    """Retourne (payload_bytes, codec_tag)."""
+    raw = src_file.read_bytes()
+    cat = category
+
+    if cat == "mimetype":
+        return raw, "store"
+
+    if cat == "text":
+        return _xz_baseline(raw)
+
+    if cat == "image_tracei":
+        payload, tag = _tracei_compress_file(src_file, work, img_mode)
+        if tag == "pnak" and len(payload) < len(raw):
+            print(f"  TRACE-I {src_file.name}: {len(raw)} -> {len(payload)} B")
+            return payload, "pnak"
+        xz = _xz_compress(raw)
+        if len(xz) < len(raw):
+            return xz, "xz"
+        return raw, "store"
+
+    if cat == "jpeg":
+        xz = _xz_compress(raw)
+        if len(xz) < len(raw) * 0.98:
+            return xz, "xz"
+        return raw, "store"
+
+    # binary / fonts
+    xz = _xz_compress(raw)
+    if len(xz) < len(raw):
+        return xz, "xz"
+    return raw, "store"
+
+
+def _payload_ext(codec: str) -> str:
+    return {
+        "xz": "xz",
+        "pnak": "pnak",
+        "store": "raw",
+    }.get(codec, "bin")
+
+
+def _decompress_entry(
+    payload: bytes,
+    codec: str,
+    orig_name: str,
+    work: Path,
+    out_path: Path,
+) -> None:
+    if codec == "store":
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(payload)
+        return
+    if codec == "xz":
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(_xz_decompress(payload))
+        return
+    if codec == "nacrith":
+        raise RuntimeError(f"{orig_name} : notice encodée avec Nacrith, retiré de Pnakotus — décoder avec une "
+                           "version antérieure")
+    if codec == "pnak":
+        _tracei_decompress_to_path(payload, work, out_path)
+        return
+    raise ValueError(f"Codec inconnu : {codec}")
+
+
+def encode(
+    source: Path,
+    *,
+    out_dir: Path | None = None,
+    notice_name: str | None = None,
+    img_mode: str = "standard",
+) -> Path:
+    source = Path(source)
+    ext = source.suffix.lower()
+    if ext not in EPUB_INPUT_EXT:
+        raise ValueError(
+            f"TRACE-E attend un .epub natif, pas {ext}. "
+            "(MOBI/AZW : convertir en EPUB ou utiliser TRACE-B)"
+        )
+
+    work = WORK / f"enc_{source.stem}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+
+    print(f"\n[TRACE-E] Encodage {source.name}")
+    members = _unpack_epub(source, work / "epub")
+
+    compressed: dict[int, tuple[bytes, str]] = {}
+
+    for i, meta in enumerate(members):
+        rel = meta["path"]
+        src_file = work / "epub" / rel
+        category = _classify_member(rel, meta["size"])
+        raw = src_file.read_bytes()
+
+        payload, codec = _compress_entry(
+            src_file,
+            category,
+            work,
+            img_mode=img_mode,
+        )
+        compressed[i] = (payload, codec)
+
+    # Texte rangé en xz fichier par fichier : on le recompresse d'un seul bloc (les fichiers d'un livre se
+    # ressemblent : mêmes balises, mêmes styles, même vocabulaire). Gardé seulement si c'est plus petit.
+    solid_ids = [i for i, (_, c) in compressed.items() if c == "xz"
+                 and _classify_member(members[i]["path"], members[i]["size"]) == "text"]
+    solid_offsets: dict[int, tuple[int, int]] = {}
+    solid_blob = b""
+    if len(solid_ids) > 1:
+        # ordre : par type puis par nom, pour rapprocher ce qui se ressemble
+        solid_ids.sort(key=lambda i: (Path(members[i]["path"]).suffix.lower(), members[i]["path"]))
+        parts, pos = [], 0
+        for i in solid_ids:
+            raw = (work / "epub" / members[i]["path"]).read_bytes()
+            solid_offsets[i] = (pos, len(raw))
+            parts.append(raw)
+            pos += len(raw)
+        blob = _xz_compress(b"".join(parts))
+        if len(blob) < sum(len(compressed[i][0]) for i in solid_ids):
+            solid_blob = blob
+            for i in solid_ids:
+                compressed[i] = (b"", "xz-solid")
+        else:
+            solid_offsets = {}
+
+    entries: list[dict] = []
+    payload_dir = work / "payload"
+    payload_dir.mkdir()
+    if solid_blob:
+        (work / SOLID_PAYLOAD).write_bytes(solid_blob)
+
+    total_orig = 0
+    total_comp = 0
+
+    for i, meta in enumerate(members):
+        rel = meta["path"]
+        payload, codec = compressed[i]
+        category = _classify_member(rel, meta["size"])
+        total_orig += meta["size"]
+        entry = {
+            "id": i,
+            "path": rel,
+            "category": category,
+            "codec": codec,
+            "orig_size": meta["size"],
+            "zip_stored": rel == "mimetype",
+        }
+        if codec == "xz-solid":
+            entry["payload"] = SOLID_PAYLOAD
+            entry["offset"], entry["length"] = solid_offsets[i]
+            print(f"  [{i+1}/{len(members)}] {rel}  xz (bloc texte)  {meta['size']}")
+        else:
+            payload_name = f"{i:05d}.{_payload_ext(codec)}"
+            (payload_dir / payload_name).write_bytes(payload)
+            total_comp += len(payload)
+            entry["payload"] = f"payload/{payload_name}"
+            entry["comp_size"] = len(payload)
+            print(f"  [{i+1}/{len(members)}] {rel}  {codec}  {meta['size']} -> {len(payload)}")
+        entries.append(entry)
+    if solid_blob:
+        total_comp += len(solid_blob)
+        print(f"  Texte d'un bloc : {len(solid_ids)} fichiers -> {len(solid_blob)} B")
+
+    manifest = {
+        "format": EPNAK_FORMAT,
+        "version": EPNAK_VERSION,
+        "source_name": source.name,
+        "img_mode": img_mode,
+        "entries": entries,
+        "stats": {
+            "files": len(entries),
+            "orig_bytes": total_orig,
+            "payload_bytes": total_comp,
+        },
+    }
+
+    notice_stem = notice_name or f"{source.stem}.epnak"
+    if not notice_stem.endswith(".epnak"):
+        notice_stem += ".epnak"
+    notice_path = OUTPUT / notice_stem
+
+    manifest_path = work / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+    with zipfile.ZipFile(notice_path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.write(manifest_path, "manifest.json")
+        for p in sorted(payload_dir.iterdir()):
+            # déjà compressé (xz, TRACE-I…) : deflate n'y gagnerait rien
+            stored = p.suffix in (".xz", ".pnak", ".nc")
+            z.write(p, f"payload/{p.name}", compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
+
+    ratio = 100 * notice_path.stat().st_size / source.stat().st_size if source.stat().st_size else 0
+    print(f"\nNotice : {notice_path}")
+    print(f"Ratio notice/source : {ratio:.1f}%  ({total_orig} -> {notice_path.stat().st_size} B payload manifest inclus)")
+
+    if out_dir:
+        dest_dir = Path(out_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / notice_stem
+        shutil.copy2(notice_path, dest)
+        print(f"Copie -> {dest}")
+        return dest
+    return notice_path
+
+
+def decode(epnak: Path, out_dir: Path | None = None, output_format: str = "epub") -> Path:
+    epnak = Path(epnak)
+    work = WORK / f"dec_{epnak.stem}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+
+    with zipfile.ZipFile(epnak, "r") as z:
+        z.extractall(work)
+
+    manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("format") != EPNAK_FORMAT:
+        raise ValueError(f"Notice TRACE-E attendue, reçu : {manifest.get('format')}")
+
+    epub_build = work / "rebuild"
+    epub_build.mkdir()
+
+    print(f"\n[TRACE-E] Décodage {epnak.name} ({len(manifest['entries'])} fichiers)")
+
+    restored: list[tuple[str, Path, bool]] = []
+    solid: bytes | None = None
+    for entry in manifest["entries"]:
+        rel = entry["path"]
+        out_file = safe_join(epub_build, rel)          # notice piégée : pas d'écriture hors du dossier
+        if entry["codec"] == "xz-solid":
+            if solid is None:
+                solid = _xz_decompress(safe_join(work, entry["payload"]).read_bytes())
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            out_file.write_bytes(solid[entry["offset"] : entry["offset"] + entry["length"]])
+        else:
+            payload = safe_join(work, entry["payload"]).read_bytes()
+            _decompress_entry(payload, entry["codec"], rel, work, out_file)
+        stored = entry.get("zip_stored") or rel == "mimetype"
+        restored.append((rel, out_file, stored))
+        print(f"  OK {rel}")
+
+    out_parent = Path(out_dir) if out_dir else OUTPUT
+    out_parent.mkdir(parents=True, exist_ok=True)
+    stem = Path(manifest.get("source_name", epnak.stem)).stem
+    epub_out = out_parent / f"{stem}_restored.epub"
+
+    # OCF : mimetype en premier, non compressé
+    def sort_key(item: tuple[str, Path, bool]) -> tuple[int, str]:
+        path, _, _ = item
+        return (0 if path == "mimetype" else 1, path)
+
+    with zipfile.ZipFile(epub_out, "w") as z:
+        for path, file_path, force_store in sorted(restored, key=sort_key):
+            data = file_path.read_bytes()
+            compress = zipfile.ZIP_STORED if (force_store or path == "mimetype") else zipfile.ZIP_DEFLATED
+            z.writestr(path, data, compress_type=compress)
+
+    print(f"\nEPUB restauré : {epub_out}")
+
+    if output_format == "pdf":
+        from pnakotus.epub_convert import epub_to_pdf
+
+        pdf_out = out_parent / f"{stem}_restored.pdf"
+        epub_to_pdf(epub_out, pdf_out, label="TRACE-E")
+        epub_out.unlink()
+        print(f"\nPDF : {pdf_out}")
+        return pdf_out
+    return epub_out
+
+
+def info(epnak: Path) -> None:
+    epnak = Path(epnak)
+    with zipfile.ZipFile(epnak, "r") as z:
+        manifest = json.loads(z.read("manifest.json"))
+    stats = manifest.get("stats", {})
+    codecs: dict[str, int] = {}
+    for e in manifest.get("entries", []):
+        codecs[e["codec"]] = codecs.get(e["codec"], 0) + 1
+    print(f"Format   : {manifest.get('format')} v{manifest.get('version')}")
+    print(f"Source   : {manifest.get('source_name')}")
+    print(f"Img mode : {manifest.get('img_mode')}")
+    print(f"Fichiers : {stats.get('files', '?')}")
+    print(f"Origine  : {stats.get('orig_bytes', '?')} B")
+    print(f"Payload  : {stats.get('payload_bytes', '?')} B")
+    print(f"Notice   : {epnak.stat().st_size} B")
+    print("Codecs   :", ", ".join(f"{k}×{v}" for k, v in sorted(codecs.items())))
+
+
+def status() -> int:
+    print("TRACE-E — etat des composants\n")
+    print(f"  TRACE-I   : {'OK' if TRACE_I_PY.is_file() else 'MANQUANT'}  ({TRACE_I_PY})")
+    print(f"  XZ        : {'OK' if XZ_EXE.is_file() else 'lzma Python'}")
+    ok = TRACE_I_PY.is_file()
+    return 0 if ok else 1
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="TRACE-E — EPUB natif + TRACE-I")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_enc = sub.add_parser("encode", help="EPUB → .epnak")
+    p_enc.add_argument("input")
+    p_enc.add_argument("--out", default=None, help="Dossier de sortie")
+    p_enc.add_argument("--notice-name", default=None, help="Nom de la notice .epnak")
+    p_enc.add_argument(
+        "--img-mode",
+        default="standard",
+        choices=["high_fidelity", "standard", "balanced", "compact", "aggressive"],
+        help="Profil TRACE-I pour images PNG/WebP",
+    )
+
+    p_dec = sub.add_parser("decode", help=".epnak → EPUB ou PDF")
+    p_dec.add_argument("input")
+    p_dec.add_argument("--out", default=None)
+    p_dec.add_argument(
+        "--format",
+        default="epub",
+        choices=["epub", "pdf"],
+        help="Format du livre restauré (pdf nécessite Calibre)",
+    )
+
+    p_info = sub.add_parser("info", help="Métadonnées notice")
+    p_info.add_argument("input")
+
+    sub.add_parser("status", help="Vérifier TRACE-I / xz")
+
+    args = parser.parse_args()
+
+    if args.command == "encode":
+        encode(
+            Path(args.input),
+            out_dir=Path(args.out) if args.out else None,
+            notice_name=args.notice_name,
+            img_mode=args.img_mode,
+        )
+    elif args.command == "decode":
+        decode(
+            Path(args.input),
+            out_dir=Path(args.out) if args.out else None,
+            output_format=args.format,
+        )
+    elif args.command == "info":
+        info(Path(args.input))
+    elif args.command == "status":
+        raise SystemExit(status())
+
+
+if __name__ == "__main__":
+    main()

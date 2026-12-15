@@ -1,0 +1,25 @@
+{
+  "translator": {
+    "translator": "original",
+    "target_lang": "FRA"
+  },
+  "render": {
+    "renderer": "none"
+  },
+  "inpainter": {
+    "inpainter": "lama_large",
+    "inpainting_size": 1536,
+    "inpainting_precision": "bf16"
+  },
+  "detector": {
+    "detector": "default",
+    "detection_size": 1536,
+    "box_threshold": 0.55
+  },
+  "ocr": {
+    "ocr": "48px",
+    "ignore_bubble": 0
+  },
+  "mask_dilation_offset": 22,
+  "kernel_size": 3
+}

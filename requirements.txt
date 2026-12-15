@@ -1,0 +1,38 @@
+# Pnakotus — venv unique
+PySide6>=6.6.0
+pyyaml>=6.0
+pydantic>=2.10,<3
+
+# Images / TRACE-I
+numpy>=1.26.0,<2.0
+Pillow>=10.0.0
+opencv-python>=4.8.0,<4.12
+torch>=2.1.0
+torchvision>=0.16.0
+# SAM 2.1 (bulles TRACE-C) : codecs/trace_c/setup_sam2.ps1 → tools/sam2 + checkpoint
+compressai>=1.2.0
+# TRACE-I v3 : MS-ILLM (code vendu dans tools/msillm/hub, pas de pip) — dépendances de neuralcompression
+einops
+fvcore
+iopath
+lpips
+pytorch-msssim
+scipy
+pandas
+torch-geometric
+
+# TRACE-V : FlashVSR (code vendu dans tools/flashvsr, Sparse SageAttention via Triton)
+einops
+huggingface_hub
+triton-windows<3.3; platform_system=="Windows"
+triton<3.3; platform_system!="Windows"
+
+# Audio / TRACE-A + TRACE-V (MOSS-Audio-Tokenizer-Nano, code dans tools/moss_audio)
+transformers>=4.45
+soundfile>=0.12.0
+torchaudio>=2.1.0
+
+# Documents / TRACE-D + TRACE-B (EPUB → PDF)
+pymupdf>=1.24.0
+img2pdf>=0.5.0
+# paddleocr paddlepaddle — optionnel, OCR avancé TRACE-D

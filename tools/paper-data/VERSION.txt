@@ -1,0 +1,2 @@
+Construit depuis PAPER-DATA fc09aec 2026-12-14 par tools/build-files-cli.mjs.
+Ne pas modifier ces fichiers : modifier PAPER-DATA puis reconstruire.

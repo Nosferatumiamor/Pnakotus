@@ -1,0 +1,31 @@
+# Versions de référence : celles du venv V1 avec lequel les résultats des codecs ont été mesurés.
+# Utilisé par scripts/setup.ps1 et scripts/install.sh (pip install -r requirements.txt -c constraints.txt).
+# Monter une version ici = refaire les mesures des codecs concernés.
+# torchaudio : 2.6.0 pour aller avec torch 2.6.0 (une 2.11 tirée par un autre paquet casse le chargement : WinError 127).
+# Python 3.10 : c'est la version avec laquelle MS-ILLM, FlashVSR et MOSS Nano ont été mesurés (déc. 2026).
+torch==2.6.0
+torchvision==0.21.0
+torchaudio==2.6.0
+numpy==1.26.4
+opencv-python==4.11.0.86
+pillow==10.4.0
+compressai==1.2.8
+scipy==1.15.3
+soundfile==0.14.0
+pymupdf==1.27.2.3
+img2pdf==0.6.3
+# TRACE-I v3 (MS-ILLM)
+einops==0.8.2
+fvcore==0.1.5.post20221221
+iopath==0.1.10
+lpips==0.1.4
+pytorch-msssim==1.0.0
+pandas==2.3.3
+torch-geometric==2.8.1
+# TRACE-V (FlashVSR)
+triton-windows==3.2.0.post21
+huggingface_hub==1.33.0
+# TRACE-A (MOSS-Audio-Tokenizer-Nano)
+transformers==5.20.2
+tokenizers==0.23.3
+safetensors==0.8.0

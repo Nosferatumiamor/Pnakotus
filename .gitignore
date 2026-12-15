@@ -1,0 +1,80 @@
+# --- Python / venv ---
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Runtime outputs (queues, encoded/, logs — never commit) ---
+/data/
+OUTPUTS/*
+!OUTPUTS/.gitkeep
+install.log
+
+# --- Outils externes : binaires, modèles, Node portable (scripts/install.ps1 / install.sh) ---
+# Tout tools/ est local, sauf les manifestes et l'outil Paper Data construit.
+tools/*
+!tools/manifest.yaml
+!tools/install-sources.yaml
+!tools/paper-data/
+
+# Modèles et checkpoints, où qu'ils soient
+*.gguf
+*.pt
+*.pth
+*.safetensors
+*.onnx
+
+# Codec-local optional binary
+codecs/trace_d/tools/ghostscript/
+
+# Legacy root layouts (anciens déploiements portables)
+/imagemagick/
+
+# --- Backups locaux ---
+backups/
+
+# --- Raccourci généré par l'installeur ---
+Pnakotus.lnk
+
+# --- Fichiers perso ou de test : jamais dans le dépôt ---
+*.pnak
+*.tpnak
+*.epnak
+*.dpnak
+*.bpnak
+*.cpnak
+*.apnak
+*.vpnak
+*.pnxf
+.env
+*.pem
+*.key
+credentials*.json
+
+# --- Logs ---
+*.log
+
+# --- OS / IDE ---
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# --- Node ---
+node_modules/
+
+# --- Notes internes et visuels non utilisés : restent sur le disque, hors du dépôt public ---
+docs/AUDIT-V2.md
+docs/CLE-A-PLUS-TARD.md
+docs/ETAT-DES-LIEUX-*.md
+assets/fonds/
