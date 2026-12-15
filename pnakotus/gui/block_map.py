@@ -136,6 +136,31 @@ class BlockMapView(QWidget):
         self.report.setPlainText(diagnose(result))
 
 
+def page_ranges(nums) -> str:
+    """[1, 2, 3, 5, 7] → « 1 à 3, 5, 7 »."""
+    nums = sorted(set(int(n) for n in nums))
+    parts: list[str] = []
+    i = 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        parts.append(str(nums[i]) if j == i else (f"{nums[i]}, {nums[j]}" if j == i + 1
+                                                   else tr('{0} à {1}').format(nums[i], nums[j])))
+        i = j + 1
+    return ", ".join(parts)
+
+
+def missing_sheets(result: dict) -> list[dict]:
+    """Impressions incomplètes faute de pages : [{set, hex, total, seen, missing}]."""
+    out = []
+    for s in result.get("sets", []):
+        if not s.get("ok") and s.get("sheetsMissing"):
+            out.append({"set": int(s["set"]), "hex": f"{int(s['set']):04X}", "total": int(s.get("totalSheets", 0)),
+                        "seen": list(s.get("sheetsSeen", [])), "missing": list(s["sheetsMissing"])})
+    return out
+
+
 def diagnose(result: dict) -> str:
     """Ce qui s'est passé, page par page, et quoi faire."""
     lines: list[str] = []
@@ -150,7 +175,7 @@ def diagnose(result: dict) -> str:
                 advice.add(tr("Vérifier le scan : 600 dpi, niveaux de gris, pas de flou ni de « netteté » ajoutée."))
             continue
         total, ok, slow = int(s.get("blocks", 0)), int(s.get("ok", 0)), int(s.get("slow", 0))
-        txt = tr('Page {0} : {1}/{2} blocs lus').format(i, ok, total)
+        txt = tr('Page {0} : {1}/{2} blocs lus').format(s.get("sheetNo") or i, ok, total)
         if slow:
             txt += tr(', dont {0} difficilement').format(slow)
         bad = float(s.get("badRate", 0))
@@ -166,7 +191,12 @@ def diagnose(result: dict) -> str:
     rebuilt, missing = int(result.get("rebuilt", 0)), int(result.get("missing", 0))
     if rebuilt:
         lines.append(tr('{0} bloc(s) reconstruit(s) grâce à la parité.').format(rebuilt))
-    if missing:
+    waiting = missing_sheets(result)
+    for w in waiting:
+        lines.append(tr('Impression {0} : {1} page(s) lue(s) sur {2}, il manque les pages {3}.').format(
+            w["hex"], len(w["seen"]), w["total"], page_ranges(w["missing"])))
+        advice.add(tr("Scanner les pages manquantes : elles seront relues avec celles déjà scannées."))
+    if missing and not waiting:
         lines.append(tr('Il manque {0} bloc(s) que la parité ne peut pas remplacer.').format(missing))
         advice.add(tr("Ajouter les autres pages de l'impression si elles manquent, ou rescanner les pages incomplètes ; "
                    "la lecture « Approfondie » peut aussi récupérer des blocs."))

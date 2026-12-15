@@ -345,6 +345,7 @@ class MainWindow(QMainWindow):
         self.decode_panel.send_to_archive.connect(lambda p: self._quick_send("archive", p))
         self.paper_panel.send_to_archive.connect(lambda p: self._quick_send("archive", p))
         self.paper_panel.send_to_decode.connect(self._send_to_decode)
+        self.paper_panel.settings_changed.connect(self.encoded_browser.refresh)   # colonne « Pages » d'ENCODED
         self.paper_panel.decode_here.connect(self._decode_for_paper)
         QApplication.instance().aboutToQuit.connect(self.paper_panel.cleanup_scans_on_exit)
         self.decode_panel.send_to_paper.connect(self._send_to_paper)

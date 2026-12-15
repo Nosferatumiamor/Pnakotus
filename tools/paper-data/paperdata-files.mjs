@@ -1679,16 +1679,24 @@ async function decodeImages(images, profiles2 = PROFILES, opts = {}) {
     const votes = /* @__PURE__ */ new Map();
     for (const b of best.blocks) votes.set(b.set, (votes.get(b.set) ?? 0) + 1);
     const set = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-    sheets.push({ profile: best.profile.id, h: best.h, blocks: best.total, ok: best.blocks.length, slow, deform: best.pilots?.max ?? 0, badRate: best.badRate, marks: true, set });
+    const full = blocksFor(best.profile, best.profile.hMax);
+    const mineIdx = best.blocks.filter((b) => b.set === set).map((b) => b.idx);
+    const sheetNo = mineIdx.length ? Math.floor(Math.min(...mineIdx) / full) + 1 : 0;
+    sheets.push({ profile: best.profile.id, h: best.h, blocks: best.total, ok: best.blocks.length, slow, deform: best.pilots?.max ?? 0, badRate: best.badRate, marks: true, set, sheetNo });
     if (set === void 0) continue;
-    const group = bySet.get(set) ?? { blocks: [], nsym: best.profile.nsym, pages: [] };
+    const group = bySet.get(set) ?? { blocks: [], nsym: best.profile.nsym, pages: [], full, sheetNos: [] };
     group.blocks.push(...best.blocks.filter((b) => b.set === set));
     group.pages.push(page);
+    if (sheetNo) group.sheetNos.push(sheetNo);
     bySet.set(set, group);
   }
   const sets = [...bySet.entries()].sort((a, b) => b[1].blocks.length - a[1].blocks.length).map(([set, g]) => {
     const r = assembleSet(g.blocks, g.nsym);
-    return { set, payload: r.payload, direct: r.direct, rebuilt: r.rebuilt, missing: r.missing, pages: g.pages };
+    const totalSheets = r.d + r.q > 0 ? Math.ceil((r.d + r.q) / g.full) : 0;
+    const sheetsSeen = [...new Set(g.sheetNos)].sort((a, b) => a - b);
+    const sheetsMissing = [];
+    for (let n = 1; n <= totalSheets; n++) if (!sheetsSeen.includes(n)) sheetsMissing.push(n);
+    return { set, payload: r.payload, direct: r.direct, rebuilt: r.rebuilt, missing: r.missing, pages: g.pages, totalSheets, sheetsSeen, sheetsMissing };
   });
   const first = sets[0] ?? { payload: null, direct: 0, rebuilt: 0, missing: 0 };
   return { payload: first.payload, sheets, direct: first.direct, rebuilt: first.rebuilt, missing: first.missing, sets };
@@ -1905,9 +1913,8 @@ function pagePdfDots(sheet, pitch, dot, title, detail, extra = "") {
   const ox = Math.round((PW - sheet.sw * pitch) / 2);
   const oy = TOP_PX;
   if (ox < 0 || oy + sheet.sh * pitch > PH) throw new Error("sheet does not fit the page");
-  // Image at the printer grid (DPI), each dot drawn as pitch x pitch pixels: an image at the dot rate (180 dpi)
-  // is enlarged by the viewer or the printer driver, which smooths it into grey blobs that no longer read.
-  const iw = sheet.sw * pitch, ih = sheet.sh * pitch;
+  const iw = sheet.sw * pitch;
+  const ih = sheet.sh * pitch;
   const stride = Math.ceil(iw / 8);
   const bits = new Uint8Array(stride * ih).fill(255);
   for (let y = 0; y < sheet.sh; y++)
@@ -2176,7 +2183,7 @@ async function decode(list) {
       }
       written.push(...mine);
       const ok2 = !!s.files && !s.files.bad.length;
-      return { set: s.set, ok: ok2, pages: s.pages, direct: s.direct, rebuilt: s.rebuilt, missing: s.missing, files: mine.length };
+      return { set: s.set, ok: ok2, pages: s.pages, direct: s.direct, rebuilt: s.rebuilt, missing: s.missing, files: mine.length, totalSheets: s.totalSheets, sheetsSeen: s.sheetsSeen, sheetsMissing: s.sheetsMissing };
     });
     const ok = perSet.length > 0 && perSet.every((s) => s.ok);
     process.stdout.write(

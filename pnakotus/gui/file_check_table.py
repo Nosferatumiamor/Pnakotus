@@ -85,8 +85,22 @@ class FileCheckTable(QTableWidget):
         for col in range(self.columnCount()):
             item = self.item(row, col)
             if item is not None:
-                item.setBackground(QBrush(QColor("#4d4210")) if on else QBrush())
+                done = bool(item.data(Qt.ItemDataRole.UserRole + 2))
+                item.setBackground(QBrush(QColor("#4d4210")) if on else QBrush(QColor("#17301f")) if done else QBrush())
                 item.setData(Qt.ItemDataRole.UserRole + 1, on)
+
+    def mark_done(self, paths) -> None:
+        """Fichiers traités : ligne teintée verte, comme dans les autres listes (remplace le jaune de nouveauté)."""
+        wanted = {str(Path(p).resolve()).lower() for p in paths}
+        for r in range(self.rowCount()):
+            p = self.path_at_row(r)
+            if p is None or str(Path(p).resolve()).lower() not in wanted:
+                continue
+            for col in range(self.columnCount()):
+                item = self.item(r, col)
+                if item is not None:
+                    item.setData(Qt.ItemDataRole.UserRole + 2, True)
+            self._set_fresh(r, False)
 
     def _pressed(self, row: int, _col: int) -> None:
         item = self.item(row, COL_NAME)

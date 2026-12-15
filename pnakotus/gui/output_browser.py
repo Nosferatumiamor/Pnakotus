@@ -46,8 +46,8 @@ _DECODED_TYPES = {
     "E": {".epub"},
     "D": {".pdf", ".docx", ".odt", ".txt"},
 }
-COLS = ["", "Name", "Codec", "Size", "Ratio", "Date", ""]
-C_CHECK, C_NAME, C_CODEC, C_SIZE, C_RATIO, C_DATE, C_DEL = range(7)
+COLS = ["", "Name", "Codec", "Size", "Ratio", "Pages", "Date", ""]
+C_CHECK, C_NAME, C_CODEC, C_SIZE, C_RATIO, C_PAGES, C_DATE, C_DEL = range(8)
 
 
 def _fmt(n: int) -> str:
@@ -132,11 +132,15 @@ class OutputBrowser(QWidget):
         for c, w in ((C_CHECK, 30), (C_DEL, 30)):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
             self.table.setColumnWidth(c, w)
-        for c, w in ((C_CODEC, 70), (C_SIZE, 64), (C_RATIO, 50), (C_DATE, 104)):
+        for c, w in ((C_CODEC, 70), (C_SIZE, 64), (C_RATIO, 50), (C_PAGES, 50), (C_DATE, 104)):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
             self.table.setColumnWidth(c, w)
         if kind != KIND_ENCODED:
             self.table.setColumnHidden(C_RATIO, True)
+            self.table.setColumnHidden(C_PAGES, True)
+        self.table.horizontalHeaderItem(C_PAGES).setToolTip(
+            tr("Feuilles A4 que la notice ferait en Paper Data, aux réglages de PAPER DATA"))
+        self._pages_est = None
         self.table.horizontalHeaderItem(C_CHECK).setToolTip(tr("Select all / none"))
         self.table.horizontalHeaderItem(C_DEL).setToolTip(tr("✕ : move the file to the recycle bin"))
         hdr.sectionClicked.connect(self._on_header_clicked)
@@ -386,6 +390,13 @@ class OutputBrowser(QWidget):
         if self.root.is_dir():
             files = [p for p in self.root.rglob("*") if self._wanted(p)]
         sources = self._source_sizes() if self.kind == KIND_ENCODED else {}
+        if self.kind == KIND_ENCODED:
+            from pnakotus.paperdata.estimate import PageEstimator
+
+            if self._pages_est is None:
+                self._pages_est = PageEstimator()
+            else:
+                self._pages_est.refresh()
         self.table.setSortingEnabled(False)
         self.table.clearContents()
         self.table.setRowCount(len(files))
@@ -416,8 +427,18 @@ class OutputBrowser(QWidget):
             size.setData(Qt.UserRole + 1, st.st_size)
             date = _SortItem(datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M"))
             date.setData(Qt.UserRole + 1, st.st_mtime)
+            pages = _SortItem("")
+            if self.kind == KIND_ENCODED:
+                n = self._pages_est.pages(p, st.st_size)
+                text, tip, color = self._pages_est.describe(n)
+                pages.setText(text)
+                pages.setToolTip(tip)
+                pages.setData(Qt.UserRole + 1, n if n is not None else 1e9)
+                pages.setTextAlignment(Qt.AlignCenter)
+                if color:
+                    pages.setForeground(QColor(color))
             for col, it in ((C_CHECK, check), (C_NAME, name), (C_CODEC, QTableWidgetItem(codec)),
-                            (C_SIZE, size), (C_RATIO, ratio), (C_DATE, date), (C_DEL, rm)):
+                            (C_SIZE, size), (C_RATIO, ratio), (C_PAGES, pages), (C_DATE, date), (C_DEL, rm)):
                 self.table.setItem(row, col, it)
         self.table.setSortingEnabled(True)
         self.table.sortItems(C_DATE, Qt.DescendingOrder)

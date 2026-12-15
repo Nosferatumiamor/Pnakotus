@@ -55,6 +55,13 @@ from pnakotus.paths import (
 )
 
 _SETTINGS_PATH = USER_CONFIG.parent / "paperdata_settings.json"
+
+
+def _is_notice(p: Path) -> bool:
+    """Notice Pnakotus de n'importe quel codec (TRACE-I, B, E…) : à envoyer au décodage."""
+    from pnakotus.notices import DECODE_EXTENSIONS
+
+    return p.suffix.lower() in DECODE_EXTENSIONS and p.suffix.lower() != ".zst"   # .zst : trop générique
 _QUEUE_PATH = DATA / "queue_paperdata.json"
 _COL_CHECK = 0
 _COL_DONE = 1
@@ -159,6 +166,7 @@ class _WiaScan(QThread):
 class PaperDataPanel(QWidget):
     log = Signal(str, str)
     send_to_archive = Signal(list)
+    settings_changed = Signal()              # réglages d'impression : les colonnes « Pages » sont à recalculer
     decode_here = Signal(list)               # auto-decode : notices restaurées → DECODE, traitées aussitôt
     send_to_decode = Signal(list)
     pagination_changed = Signal(int, int, int, int)
@@ -175,6 +183,8 @@ class PaperDataPanel(QWidget):
         self._print_entries: list[str] = []
         self._restore_dir: Path | None = None
         self._restore_scans: list[Path] = []
+        self._waiting: dict[int, dict] = {}       # impressions incomplètes : scans déjà lus, pages manquantes
+        self._completed: set[int] = set()         # impressions déjà restaurées dans cette session
         self._restore_effort = "full"
         self._last_restore_dir: Path | None = None
 
@@ -376,6 +386,11 @@ class PaperDataPanel(QWidget):
         self.cb_bmp.setChecked(bool(self._settings.get("bmp", False)))
         self.cb_bmp.toggled.connect(self._on_settings_changed)
         form.addRow("", self.cb_bmp)
+        self.cb_duplex = QCheckBox(tr("Recto-verso (en chantier)"))
+        self.cb_duplex.setEnabled(False)
+        self.cb_duplex.setToolTip(tr("Prochaine version : imprimer au dos des feuilles, avec une pause et des "
+                                     "instructions pour remettre la pile dans le bon sens, côté vierge."))
+        form.addRow("", self.cb_duplex)
         self.plan_label = QLabel("")
         self.plan_label.setObjectName("paperHint")
         self.plan_label.setWordWrap(True)
@@ -674,10 +689,12 @@ class PaperDataPanel(QWidget):
 
     def _build_preview(self) -> None:
         w = getattr(self, "_preview_worker", None)
-        if w is not None and w.isRunning():
+        sig = self._preview_wanted
+        if sig is not None and w is not None and w.isRunning():
+            if not self._page_guard([Path(p) for p in sig[0]]):
+                return                           # la question passe avant l'aperçu en cours
             self._preview_timer.start(300)       # on refera l'aperçu à la fin de celui en cours
             return
-        sig = self._preview_wanted
         self._preview_done = None
         if sig is None:
             self.preview.clear(tr("Cochez des fichiers dans PRINT pour voir les pages"))
@@ -687,6 +704,8 @@ class PaperDataPanel(QWidget):
         problem = lot.check_names(paths)
         if problem:
             self.preview.clear(problem)
+            return
+        if not self._page_guard(paths):
             return
         import shutil
         import tempfile
@@ -705,6 +724,80 @@ class PaperDataPanel(QWidget):
         self._preview_worker.done.connect(lambda summ, prep, s=sig, d=self._preview_dir: self._on_preview_done(s, d, summ, prep))
         self._preview_worker.failed.connect(lambda m: self.preview.clear(f"Aperçu impossible : {m}"))
         self._preview_worker.start()
+
+    # ── garde-fou : nombre de pages ──
+    def _page_guard(self, paths: list[Path]) -> bool:
+        """True si on peut mettre en page. Sinon une question est posée (ou la sélection est trop grosse)."""
+        from pnakotus.gui.confirm_overlay import ConfirmOverlay
+        from pnakotus.paperdata import estimate
+
+        if getattr(self, "_guard_open", False):
+            return False
+        profile = self._current_profile()
+        if profile is None:
+            return True
+        files = [(p.name, p.stat().st_size) for p in paths if p.is_file()]
+        pages = estimate.pages_for_files(files, profile, self._parity())
+        lv = estimate.level(pages)
+        if lv == 0 and estimate.fits(profile, pages):
+            self._guard_ok = 0
+            return True
+        if estimate.fits(profile, pages) and lv <= getattr(self, "_guard_ok", 0):
+            return True                                 # déjà accepté à ce niveau
+        n = len(files)
+        what = tr('{0} fichier(s), {1}').format(n, _fmt_size(sum(s for _, s in files)))
+        self.preview.clear(tr('Cette sélection ferait jusqu\'à {0} pages : réponse attendue.').format(pages))
+        self._guard_open = True
+        accepted = getattr(self, "_guard_ok", 0)       # ce qui était déjà accepté reste coché
+
+        def answer(ok: bool, level: int = lv) -> None:
+            self._guard_open = False
+            if ok and estimate.fits(profile, pages):
+                self._guard_ok = level
+            else:
+                self._uncheck_largest(profile, accepted)
+            self._preview_wanted = object()             # relance l'aperçu sur la sélection qui reste
+            self._schedule_preview()
+
+        if not estimate.fits(profile, pages):
+            ConfirmOverlay(
+                self, tr('Trop gros pour une impression : {0} pages').format(pages),
+                tr('{0} → environ {1} pages A4 à {2} points/pouce.\n\nUne impression Paper Data contient au plus '
+                   '{3} pages à ce réglage. Imprimez ces fichiers en plusieurs fois, ou choisissez une densité '
+                   'plus basse.\n\nLes fichiers les plus lourds vont être décochés.').format(
+                    what, pages, profile.dpi, estimate.max_pages(profile)),
+                level="stop", yes=tr("Compris"), on_answer=lambda _ok: answer(False))
+        elif lv == 2:
+            ConfirmOverlay(
+                self, tr('Attention : {0} pages à imprimer').format(pages),
+                tr('{0} → jusqu\'à {1} pages A4 à {2} points/pouce.\n\nLa restauration de ce fichier sera très '
+                   'incommode : il faudra rescanner chacune des {1} feuilles, sans en perdre ni en abîmer trop.\n\n'
+                   'Est-ce que vous l\'acceptez ?').format(what, pages, profile.dpi),
+                level="strong", yes=tr("J'accepte"), no=tr("Non, décocher les plus gros"), on_answer=answer)
+        else:
+            ConfirmOverlay(
+                self, tr('Cette impression fera {0} pages').format(pages),
+                tr('{0} → jusqu\'à {1} pages A4 à {2} points/pouce.\n\nC\'est beaucoup de papier, et autant de '
+                   'feuilles à rescanner pour retrouver les fichiers. Vous êtes sûr de votre coup ?').format(
+                    what, pages, profile.dpi),
+                level="warn", yes=tr('Oui, préparer les {0} pages').format(pages),
+                no=tr("Non, décocher les plus gros"), on_answer=answer)
+        return False
+
+    def _uncheck_largest(self, profile, keep_level: int = 0) -> None:
+        """Décoche les fichiers les plus lourds jusqu'à revenir au niveau déjà accepté (et à une impression possible)."""
+        from pnakotus.paperdata import estimate
+
+        checked = sorted(self._checked_entries(), key=lambda e: -int(e.get("size", 0)))
+        while checked:
+            files = [(Path(e["path"]).name, int(e.get("size", 0))) for e in checked]
+            pages = estimate.pages_for_files(files, profile, self._parity())
+            if estimate.level(pages) <= keep_level and estimate.fits(profile, pages):
+                break
+            checked.pop(0)["checked"] = False
+        self._guard_ok = keep_level
+        self._save_inbox()
+        self._rebuild_inbox_table()
 
     def _on_preview_done(self, sig, out_dir: Path, summary: dict, prepared) -> None:
         if sig != self._preview_wanted:
@@ -970,8 +1063,10 @@ class PaperDataPanel(QWidget):
                 dest = str(self._scan_to_pdf(Path(dest)))
             self.add_scans([dest], fresh=True)
             self.log.emit("ok", tr('Feuille numérisée → {0}').format(Path(dest).name))
-            if not self._busy():                       # relecture immédiate de la feuille qui vient d'arriver
-                self._start_restore(str(self.combo_effort.currentData()), [Path(dest).resolve()])
+            if not self._busy():                       # relecture immédiate de la feuille qui vient d'arriver,
+                new = Path(dest).resolve()             # avec les feuilles déjà lues d'une impression incomplète
+                scans = [new] + [p for p in self._waiting_scans() if p != new]
+                self._start_restore(str(self.combo_effort.currentData()), scans)
         else:
             self.log.emit("err", tr('Numérisation impossible : {0}').format(msg))
 
@@ -1017,12 +1112,51 @@ class PaperDataPanel(QWidget):
         self._restore_worker.start()
         self.refresh_status()
 
+    def _waiting_scans(self) -> list[Path]:
+        out: list[Path] = []
+        for w in self._waiting.values():
+            for p in w["scans"]:
+                if p.is_file() and p not in out:
+                    out.append(p)
+        return out
+
+    def _track_waiting(self, result: dict) -> list[dict]:
+        """Note les impressions incomplètes (et les scans qui les portent) ; oublie celles qui sont complètes."""
+        from pnakotus.gui.block_map import missing_sheets
+
+        src = result.get("page_src") or []
+        sheets = result.get("sheets", [])
+        restored: list[Path] = []
+        for s in result.get("sets", []):
+            if s.get("ok"):
+                self._waiting.pop(int(s["set"]), None)
+                self._completed.add(int(s["set"]))
+                restored += [Path(src[i]) for i, sh in enumerate(sheets) if i < len(src) and sh.get("set") == s["set"]]
+        waiting = []
+        self._extra_only = False
+        for w in missing_sheets(result):
+            mine = [Path(src[i]) for i, sh in enumerate(sheets) if i < len(src) and sh.get("set") == w["set"]]
+            if w["set"] in self._completed:            # feuille en plus d'une impression déjà restaurée
+                restored += mine
+                self.log.emit("info", tr('Impression {0} déjà restaurée : cette feuille n\'apporte rien de plus.').format(w["hex"]))
+                self._extra_only = True
+                continue
+            waiting.append(w)
+            w["scans"] = list(dict.fromkeys(mine)) or list(self._restore_scans)
+            self._waiting[w["set"]] = w
+        if restored:                                   # toutes les feuilles de l'impression, même relues par ricochet
+            self.scan_list.mark_done(restored)
+        return waiting
+
     def _on_restore_line(self, line: str) -> None:
         if not self.block_map.feed(line):        # les lignes de carte ne vont pas dans la console
             self.log.emit("info", line)
 
     def _on_restore_done(self, result: dict, unpacked: list[Path] | None) -> None:
+        from pnakotus.gui.block_map import page_ranges
+
         self.block_map.finish(result)
+        waiting = self._track_waiting(result)
         out_dir = self._restore_dir
         sheets = result.get("sheets", [])
         read = sum(int(s.get("ok", 0)) for s in sheets)
@@ -1034,8 +1168,9 @@ class PaperDataPanel(QWidget):
             for n in names:
                 self.log.emit("info", f"  {n}")
             self._last_restore_dir = out_dir
+            self._last_restored = (out_dir, list(unpacked or []))
             self.preview.show_restored(out_dir, list(unpacked or []))   # Preview / Open folder dans l'aperçu
-            notices = [str(p) for p in unpacked or [] if p.suffix.lower() in (".pnak", ".pnakz")]
+            notices = [str(p) for p in unpacked or [] if _is_notice(p)]
             if notices and self.cb_auto_decode.isChecked():
                 self.decode_here.emit(notices)
             sets = result.get("sets", [])
@@ -1044,6 +1179,23 @@ class PaperDataPanel(QWidget):
             return
         bad = [f["name"] for f in result.get("files", []) if not f.get("crcOk")]
         self.preview.show_restored(out_dir, list(unpacked or []))
+        if unpacked and not bad:                       # scans mélangés : une impression complète, une autre pas
+            notices = [str(p) for p in unpacked if _is_notice(p)]
+            if notices and self.cb_auto_decode.isChecked():
+                self.decode_here.emit(notices)
+        for w in waiting:                              # le décodage attend toutes les pages de l'impression
+            msg = tr('Impression {0} : {1} page(s) lue(s) sur {2}. Il manque les pages {3} : scannez-les, '
+                     'elles seront relues avec celles déjà scannées.').format(
+                w["hex"], len(w["seen"]), w["total"], page_ranges(w["missing"]))
+            self.log.emit("warn", msg)
+            self.preview.show_waiting(tr('Impression {0} : il manque les pages {1} sur {2}').format(
+                w["hex"], page_ranges(w["missing"]), w["total"]))
+        if self._extra_only and not waiting and not unpacked and getattr(self, "_last_restored", None):
+            self.preview.show_restored(*self._last_restored)   # feuille en trop : on garde la liste précédente
+        if waiting or self._extra_only:
+            if out_dir is not None and not unpacked and out_dir.is_dir() and not any(out_dir.iterdir()):
+                out_dir.rmdir()
+            return
         if bad:
             self.log.emit("err", tr('Fichiers relus mais abîmés (CRC faux) : {0} ({1})').format(', '.join(bad), stats))
         elif not result.get("found"):
@@ -1059,7 +1211,7 @@ class PaperDataPanel(QWidget):
         if out_dir is not None and not bad and not any(out_dir.iterdir()):
             out_dir.rmdir()
         nxt = {"fast": "full", "full": "thorough"}.get(self._restore_effort)
-        if result.get("canTryHarder") and nxt:
+        if result.get("canTryHarder") and nxt and read < total:   # pages présentes mais mal lues
             label = dict(_EFFORTS)[nxt]
             answer = QMessageBox.question(
                 self,
@@ -1143,6 +1295,9 @@ class PaperDataPanel(QWidget):
         except OSError:
             pass
         self._update_plan()
+        if hasattr(self, "inbox_table"):
+            self._rebuild_inbox_table()                # pages de chaque fichier à ces réglages
+        self.settings_changed.emit()
 
     def _rebuild_inbox_table(self) -> None:
         t = self.inbox_table
@@ -1160,9 +1315,10 @@ class PaperDataPanel(QWidget):
             name.setToolTip(entry["path"])
             if entry.get("done"):
                 name.setForeground(_DONE_COLOR)
-            printed = QTableWidgetItem(
-                f"{entry['print_pages']} · {Path(entry['print_dir']).name}" if entry.get("print_dir") else "",
-            )
+            printed = self._pages_item(p, int(entry.get("size", 0)))
+            if entry.get("print_dir"):          # déjà imprimé : où et combien, dans l'info-bulle
+                printed.setToolTip(printed.toolTip() + "\n" + tr('Imprimé : {0} page(s) · {1}').format(
+                    entry.get("print_pages", "?"), Path(entry["print_dir"]).name))
             t.setItem(row, _COL_CHECK, chk)
             t.setItem(row, _COL_DONE, done)
             t.setItem(row, _COL_NAME, name)
@@ -1176,6 +1332,19 @@ class PaperDataPanel(QWidget):
         self.inbox_count_label.setText(tr('{0} fichier(s)').format(len(self._inbox)))
         self.refresh_status()
         self.pagination_changed.emit(*self.pagination_state())
+
+    def _pages_item(self, path: Path, size: int) -> QTableWidgetItem:
+        from pnakotus.paperdata.estimate import PageEstimator
+
+        est = PageEstimator.__new__(PageEstimator)       # réglages de l'écran, pas ceux du disque
+        est.profile, est.parity = self._current_profile(), self._parity()
+        text, tip, color = est.describe(est.pages(path, size) if est.profile is not None else None)
+        it = QTableWidgetItem(text)
+        it.setToolTip(tip)
+        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        if color:
+            it.setForeground(QColor(color))
+        return it
 
     def _on_queue_item_changed(self, item: QTableWidgetItem) -> None:
         row, col = item.row(), item.column()

@@ -271,6 +271,7 @@ class PaperPreview(QWidget):
 
     def show_restored(self, out_dir: Path | None, files: list[Path]) -> None:
         self._restored_dir = out_dir if out_dir is not None and out_dir.is_dir() else None
+        self.restored_label.setStyleSheet("")
         self.restored.clear_files()
         for f in files:
             self.restored.add_file(f)
@@ -281,6 +282,11 @@ class PaperPreview(QWidget):
         for b in (self.btn_preview, self.btn_send_decode):
             b.setEnabled(bool(files))
         self._on_restored_selection()
+
+    def show_waiting(self, text: str) -> None:
+        """Impression incomplète : le titre du bloc dit quelles pages scanner encore."""
+        self.restored_label.setText(tr("FICHIERS RESTAURÉS") + " — " + text)
+        self.restored_label.setStyleSheet("color: #e8c547;")
 
     def _current_restored(self) -> Path | None:
         sel = self.restored.selected_paths()

@@ -8,6 +8,24 @@ Pnakotus is an experimental research project exploring generative compression. I
 
 Pnakotus is a proposal in the lineage of [PaperBack](https://www.ollydbg.de/Paperbak/), the paper backup tool by Oleh Yuschuk, author of OllyDbg, from which it draws much of its inspiration. Its aim is to make it possible to back up computer data on paper with ordinary printers, as cold, offline archives that need no power, no drive and no network to survive, and soon on **microfilm** too: Kodak has announced that it is restarting microfilm production from 2027, precisely for long-term archiving. Since V2, the paper side runs on Paper Data, Pnakotus's own page codec.
 
+## Works with an ordinary printer and scanner
+
+> **Print at 360 dpi · scan at 600 dpi in grayscale · plain A4 paper.** No special hardware.
+
+| | What Paper Data needs | Tested with |
+|---|---|---|
+| **Printer** | Any inkjet or laser printing at **360 dpi or more**, black ink, printed **at 100 % (actual size)** | An entry-level mono inkjet (Epson ET-M1120) |
+| **Scanner** | Any flatbed scanning at **600 dpi, 8-bit grayscale**, the whole sheet with its four corner marks | An entry-level USB flatbed (Canon CanoScan LiDE 400) |
+| **Paper** | Plain A4 office paper | Ordinary office paper |
+
+| Density setting | Dots per inch on paper | Per A4 page | Max per print |
+|---|---|---|---|
+| **Safe (default)** — read flat, folded and crumpled | 180 | ≈ 184 KB | 51 pages ≈ 9 MB |
+| Maximum — read flat, little margin | 180 | ≈ 197 KB | 51 pages |
+| Wide margin, for worn or pale printers | 120 / 90 | ≈ 82 / 45 KB | 117 / 212 pages |
+
+Each dot is drawn as 2 × 2 printer pixels at 360 dpi, and read back at 600 dpi: an ordinary office scanner has plenty of margin. Pages can be scanned in any order, upside down, or one at a time: Pnakotus tells you which pages of a print are still missing. Before laying out a large print, it says how many sheets it will take and asks for confirmation beyond 20 pages.
+
 ## Why?
 
 Digital preservation is becoming increasingly important.
@@ -90,6 +108,8 @@ An NVIDIA GPU is strongly recommended (FlashVSR needs CUDA). Disk: about 6 GB fo
 ### Licensing note
 
 Pnakotus is MIT. The MS-ILLM weights used for images are **CC-BY-NC 4.0 (non-commercial)**; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next: double-sided printing, microfilm, high-definition professional printers.
 
 ## Goals
 

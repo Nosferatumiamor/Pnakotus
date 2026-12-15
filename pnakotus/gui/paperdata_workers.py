@@ -80,11 +80,15 @@ class PaperRestoreWorker(QThread):
         tmp = Path(tempfile.mkdtemp(prefix="paper-scan-", dir=_work()))
         try:
             gray: list[Path] = []
+            page_src: list[str] = []          # scan d'origine de chaque page lue (un PDF peut en contenir plusieurs)
             for src in self._scans:
                 self.progress.emit(tr('Lecture de {0}…').format(src.name))
-                gray += scans.to_gray_pages(src, tmp)
+                pages = scans.to_gray_pages(src, tmp)
+                gray += pages
+                page_src += [str(src)] * len(pages)
             self.progress.emit(tr('{0} page(s) à lire ({1})').format(len(gray), self._effort))
             result = bridge.decode(gray, self._out, effort=self._effort, on_line=self.progress.emit)
+            result["page_src"] = page_src
             # une impression : les fichiers dans le dossier ; plusieurs (PDF mélangé) : un sous-dossier print-XXXX chacune
             unpacked: list[Path] = []
             if self._out.is_dir():
