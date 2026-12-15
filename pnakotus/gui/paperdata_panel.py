@@ -877,9 +877,20 @@ class PaperDataPanel(QWidget):
         printer.setFullPage(True)
         printer.setDocName(tr("Paper Data"))
         dlg = QPrintDialog(printer, self)
-        dlg.setWindowTitle(tr("Imprimer à 100 % — Paper Data"))
+        dlg.setWindowTitle(tr("Imprimer à 100 % — Paper Data — sans économie d'encre"))
         if dlg.exec() != QPrintDialog.DialogCode.Accepted:
             return False
+        # Qualité imposée au pilote, quoi que dise le réglage par défaut de l'imprimante : la plus haute
+        # résolution qu'elle annonce (passe la qualité « brouillon » en « supérieure » sur la plupart des
+        # pilotes) et le noir seul (en couleur, le noir est souvent fait avec les trois encres : gris, flou).
+        # L'économie d'encre/toner et la qualité « Haute » d'Epson sont des réglages privés du pilote (Epson
+        # n'annonce même pas ses résolutions à Windows) : à régler une fois dans les préférences d'impression.
+        # plafond 1200 dpi : une imprimante PDF qui annonce 4000 dpi donnerait des pages de plusieurs centaines de Mo
+        res = [r for r in printer.supportedResolutions() if 0 < r <= 1200]
+        if res:
+            printer.setResolution(max(res))
+        printer.setColorMode(QPrinter.ColorMode.GrayScale)
+        self.log.emit("info", tr("Impression : {0} dpi, noir seul").format(printer.resolution()))
         painter = QPainter(printer)
         try:
             for i, path in enumerate(images):
