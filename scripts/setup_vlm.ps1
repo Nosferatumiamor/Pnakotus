@@ -94,6 +94,7 @@ if (Test-Path $Exe) {
     $ErrorActionPreference = $prevEap
 } else {
     Write-Warning "llama-server introuvable apres installation."
+    $LlamaMissing = $true
 }
 
 $Repo = "ggml-org/gemma-4-E2B-it-GGUF"
@@ -189,3 +190,6 @@ if ((Test-Path $ModelPath) -and (Test-Path $MmprojPath)) {
     Write-Host "  $ModelFile"
     Write-Host "  $MmprojFile"
 }
+
+# llama-server manquant : échec visible pour install_tools (relancer l'installeur reprend)
+if ($LlamaMissing) { exit 1 }
