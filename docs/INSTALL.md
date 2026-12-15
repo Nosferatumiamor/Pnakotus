@@ -74,9 +74,9 @@ and Calibre on macOS). Only the codecs you use need their tools.
 
 Everything Pnakotus produces goes to one folder, `OUTPUTS/` next to the program by default:
 
-- `encoded/` — notices, `decoded/` — restored files, `paper_prints/` — Paper Data pages to print,
-  `archived/` — archives, `decoded/Paper Data Restored/` — files read back from scans
-- `queue_*.json`, `logs/`, `work/` — internal
+- `encoded/` — notices, `decoded/` — restored files, `archived/` — archives
+- `paper_prints/` — Paper Data pages (PDF), `paper_scans/` — scans, `paper_restored/` — files read back from scans
+- `_internal/` — queues, logs and work files: nothing to look for there
 
 Change it in the app: **ADVANCED → Output folder** (taken into account at the next start; existing files stay
 where they are). The `PNAKOTUS_OUTPUTS` environment variable overrides it.

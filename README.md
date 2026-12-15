@@ -121,7 +121,7 @@ Details: [docs/INSTALL.md](docs/INSTALL.md) · third-party tools and models: [TH
 |------|------|
 | `Installer Pnakotus.bat` | Install or update (Windows) |
 | `Pnakotus.bat` / `pnakotus.sh` | Launch the app |
-| `OUTPUTS/` | Everything Pnakotus produces: `encoded/`, `decoded/`, `paper_prints/`, `archived/` (+ queues, logs, work) — gitignored, folder configurable |
+| `OUTPUTS/` | Everything Pnakotus produces: `encoded/`, `decoded/`, `paper_prints/`, `paper_scans/`, `paper_restored/`, `archived/`; queues, logs and work files in `_internal/` — gitignored, folder configurable |
 | `pnakotus/` | Application (GUI, queue, codec routing) |
 | `codecs/` | TRACE-A, B, C, D, E, I, T, V, X |
 | `tools/` | Downloaded tools and models (gitignored) + `install-sources.yaml` + `paper-data/` (page codec) |

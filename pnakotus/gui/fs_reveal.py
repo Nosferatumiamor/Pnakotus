@@ -18,7 +18,10 @@ def reveal_path_in_explorer(path: Path) -> bool:
 
     if sys.platform == "win32":
         if target.is_file() and target.exists():
-            subprocess.Popen(["explorer", f"/select,{target}"])
+            # Explorer veut /select,"chemin" tel quel : passé en liste, Python mettait des guillemets autour de
+            # tout l'argument dès qu'il y avait une espace, et Explorer ouvrait Documents à la place.
+            # Ligne de commande directe, sans shell : un chemin Windows ne peut pas contenir de guillemet.
+            subprocess.Popen(f'explorer /select,"{target}"')
             return True
         if target.is_dir() and target.exists():
             subprocess.Popen(["explorer", str(target)])

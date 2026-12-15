@@ -78,18 +78,60 @@ def _resolve_outputs_root() -> Path:
 
 
 OUTPUTS = _resolve_outputs_root()
-DATA = OUTPUTS  # compat interne (queue, work, logs…)
-TRONCS = OUTPUTS / "troncs"
+# En haut d'OUTPUTS, seulement ce que l'on vient chercher ; la mécanique de Pnakotus est rangée dans _internal.
 ENCODED = OUTPUTS / "encoded"
 DECODED = OUTPUTS / "decoded"
 PAPERDATA_PRINTS = OUTPUTS / "paper_prints"
 PAPERDATA_SCANS = OUTPUTS / "paper_scans"
-PAPERDATA_RESTORED = DECODED / "Paper Data Restored"
+PAPERDATA_RESTORED = OUTPUTS / "paper_restored"
 ARCHIVED = OUTPUTS / "archived"
-CODEBOOKS = OUTPUTS / "codebooks"
-LOGS = OUTPUTS / "logs"
-WORK = OUTPUTS / "work"
-QUEUE_CORRUPT = OUTPUTS / "queue_corrupt"
+INTERNAL = OUTPUTS / "_internal"
+DATA = INTERNAL  # files d'attente, journal de lancement
+TRONCS = INTERNAL / "troncs"
+CODEBOOKS = INTERNAL / "codebooks"
+LOGS = INTERNAL / "logs"
+WORK = INTERNAL / "work"
+QUEUE_CORRUPT = INTERNAL / "queue_corrupt"
+
+
+def _migrate_outputs_layout() -> None:
+    """Ancienne disposition (tout à plat dans OUTPUTS, Paper Data dans decoded) → nouvelle. Rien n'est écrasé :
+    un élément déjà présent à l'arrivée reste à sa place d'origine. Les chemins des files d'attente suivent."""
+    import shutil
+
+    moves = [(OUTPUTS / n, INTERNAL / n) for n in ("work", "logs", "troncs", "codebooks", "queue_corrupt")]
+    moves += [(p, INTERNAL / p.name) for p in OUTPUTS.glob("queue_*.json")]
+    moves += [(OUTPUTS / "launcher.log", INTERNAL / "launcher.log")]
+    old_restored = OUTPUTS / "decoded" / "Paper Data Restored"
+    moves += [(old_restored, PAPERDATA_RESTORED)]
+    todo = [(a, b) for a, b in moves if a.exists() and not b.exists()]
+    if not todo:
+        return
+    INTERNAL.mkdir(parents=True, exist_ok=True)
+    for a, b in todo:
+        try:
+            shutil.move(str(a), str(b))
+        except OSError:
+            pass
+    # chemins enregistrés dans les files d'attente (JSON : antislashs doublés sous Windows)
+    pairs = []
+    for old, new in [(old_restored, PAPERDATA_RESTORED)] + [(OUTPUTS / n, INTERNAL / n) for n in ("work", "troncs", "codebooks")]:
+        pairs.append((str(old), str(new)))
+        pairs.append((str(old).replace("\\", "\\\\"), str(new).replace("\\", "\\\\")))
+    for q in INTERNAL.glob("queue_*.json"):
+        try:
+            text = q.read_text(encoding="utf-8")
+            new_text = text
+            for old, new in pairs:
+                new_text = new_text.replace(old + "\\\\", new + "\\\\").replace(old + "/", new + "/") \
+                                   .replace(old + '"', new + '"')
+            if new_text != text:
+                q.write_text(new_text, encoding="utf-8")
+        except OSError:
+            pass
+
+
+_migrate_outputs_layout()
 
 
 
@@ -104,8 +146,8 @@ MANIFEST = TOOLS / "manifest.yaml"
 
 def ensure_runtime_dirs() -> None:
     for d in (
-        OUTPUTS, TRONCS, ENCODED, DECODED, PAPERDATA_PRINTS, PAPERDATA_SCANS, PAPERDATA_RESTORED,
-        ARCHIVED, CODEBOOKS, LOGS, WORK, QUEUE_CORRUPT,
+        OUTPUTS, ENCODED, DECODED, PAPERDATA_PRINTS, PAPERDATA_SCANS, PAPERDATA_RESTORED, ARCHIVED,
+        INTERNAL, TRONCS, CODEBOOKS, LOGS, WORK, QUEUE_CORRUPT,
     ):
         d.mkdir(parents=True, exist_ok=True)
 

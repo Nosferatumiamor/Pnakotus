@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from pnakotus.encode_stats import format_encode_stats, fmt_bytes
-from pnakotus.paths import DATA, ensure_runtime_dirs
+from pnakotus.paths import DATA, LOGS, ensure_runtime_dirs
 from pnakotus.queue import ENTRY_FOLDER
 
-LOGS_ROOT = DATA / "logs"
+LOGS_ROOT = LOGS
 
 
 def ensure_logs_dirs() -> Path:
