@@ -105,12 +105,10 @@ def visible_profile_keys_for_codec(
         return []
     if codec == "TRACE-I":
         return ["low"] + visible_profile_keys(aggressive_unlocked, high_fidelity_unlocked)
-    if codec == "TRACE-B":
+    if codec in ("TRACE-B", "TRACE-E"):          # livres : mêmes niveaux d'illustrations
         return ([HIGH_FIDELITY_PROFILE_KEY] if high_fidelity_unlocked else []) + ["standard", "balanced"]
     if codec == "TRACE-C":
         return visible_profile_keys(aggressive_unlocked, high_fidelity_unlocked)
-    if codec == "TRACE-E":
-        return [_TRACE_E_FAST]
     keys = ["standard", "balanced", "compact"]
     if codec in ("TRACE-A", "TRACE-V") and high_fidelity_unlocked:
         keys.insert(0, HIGH_FIDELITY_PROFILE_KEY)
@@ -133,9 +131,9 @@ def ui_profile_label(codec: str | None, profile_key: str) -> str:
         return _AUDIO_LABELS.get(key, profile_label(key))
     if codec == "TRACE-D":
         return _TRACE_D_LABELS.get(key, profile_label(key))
-    if codec == "TRACE-B":
+    if codec in ("TRACE-B", "TRACE-E"):
         return _TRACE_B_LABELS.get(key, profile_label(key))
-    if codec in ("TRACE-E", "TRACE-T"):
+    if codec == "TRACE-T":
         if key == _TRACE_E_FAST:
             return "Fast (XZ)"
     return profile_label(key)
@@ -155,9 +153,9 @@ def quality_ratio_hint(codec: str | None, profile_key: str) -> str:
         if key == HIGH_FIDELITY_PROFILE_KEY:
             return "recherche + couleur"
         return "recherche"
-    if codec in ("TRACE-E", "TRACE-T"):
+    if codec == "TRACE-T":
         return "xz rapide" if key == _TRACE_E_FAST else "LLM + GPU"
-    if codec == "TRACE-B":
+    if codec in ("TRACE-B", "TRACE-E"):
         return _TRACE_B_HINTS.get(key, ratio_hint(key))
     if codec == "TRACE-V":
         return "proxy fixe"
@@ -177,7 +175,7 @@ def quality_detail_hint(codec: str | None) -> str:
     if codec == "TRACE-T":
         return "Sans perte · xz"
     if codec == "TRACE-E":
-        return "Texte xz d'un seul bloc · images TRACE-I"
+        return "Texte xz d'un seul bloc · illustrations : Archive (max) · HD (défaut) · Équilibré"
     if codec == "TRACE-D":
         return "1★ archive · 3★ recherche (couleur si Haute fidélité débloquée)"
     return "Proxy TRACE-I selon le profil"
@@ -198,7 +196,7 @@ def trace_e_uses_neural(profile_key: str) -> bool:
 
 
 def is_trace_e_quality_codec(codec: str | None) -> bool:
-    return codec == "TRACE-E"
+    return False          # TRACE-E a maintenant les niveaux d'illustrations de TRACE-B (cellule Qualité normale)
 
 
 def trace_e_default_profile() -> str:
@@ -237,15 +235,11 @@ def append_encode_cli_args(cmd: list[str], codec: str, profile_key: str) -> list
         out.extend(["--bandwidth", str(audio_bandwidth(profile))])
     elif codec == "TRACE-V":
         out.extend(["--audio-bw", str(audio_bandwidth(profile))])
-    elif codec == "TRACE-B":
+    elif codec in ("TRACE-B", "TRACE-E"):
         out.extend(["--img-mode", profile if profile in _TRACE_B_LABELS else "balanced"])
     elif codec == "TRACE-C":
         if "--mode" not in out:
             out.extend(["--mode", trace_i_mode(profile)])
-    elif codec == "TRACE-E":
-        if profile != _TRACE_E_FAST:
-            profile = _TRACE_E_FAST
-        out.extend(["--img-mode", "standard"])
     elif codec == "TRACE-D":
         if trace_d_keep_color(profile):
             out.append("--color")

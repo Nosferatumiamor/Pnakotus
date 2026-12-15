@@ -431,11 +431,26 @@ def build_epub(layout: dict, image_for_src: dict[str, str], oebps: Path, title: 
     manifest_imgs: dict[str, str] = {}
     pending: list[tuple[str, str]] = []     # illustrations pleine page en attente de la fin du paragraphe
 
+    def full_page(path: str) -> str:
+        """Illustration pleine page : enveloppe SVG à la taille de l'écran (méthode des couvertures Calibre),
+        l'image remplit la page en gardant ses proportions, sur liseuse comme sur ordinateur, même petite."""
+        try:
+            from PIL import Image
+
+            with Image.open(oebps / path) as im:
+                w, h = im.size
+        except Exception:  # noqa: BLE001
+            return f'<div class="full"><img src="{_esc(path)}" alt=""/></div>'
+        return ('<div class="full"><svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="100%" height="100%" '
+                f'viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid meet">'
+                f'<image width="{w}" height="{h}" xlink:href="{_esc(path)}"/></svg></div>')
+
     def emit_pending():
         nonlocal pending
         for path, spread in pending:
             new_file("illus", spread)
-            cur["html"].append(f'<div class="full"><img src="{_esc(path)}" alt=""/></div>')
+            cur["html"].append(full_page(path))
             new_file("text")
         pending = []
 
@@ -532,7 +547,9 @@ def build_epub(layout: dict, image_for_src: dict[str, str], oebps: Path, title: 
            "p.c{text-align:center;margin:.4em 0}p.it{font-style:italic}p.sub{margin-bottom:1.5em}"
            "h2{text-align:center;margin:2em 0 .6em;page-break-before:always}"
            ".fig{text-align:center;margin:.8em 0}.fig img{max-width:100%}"
-           ".full{text-align:center;margin:0;padding:0;height:100%}"
+           "body.illus{margin:0;padding:0}"
+           ".full{text-align:center;margin:0;padding:0;height:100vh;width:100%;page-break-before:always}"
+           ".full svg{display:block;width:100%;height:100%}"
            ".full img{max-width:100%;max-height:100vh;display:block;margin:0 auto}")
     (oebps / "style.css").write_text(css, encoding="utf-8")
 
@@ -543,9 +560,11 @@ def build_epub(layout: dict, image_for_src: dict[str, str], oebps: Path, title: 
         doc = ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n'
                '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
                f'<head><title>{_esc(title)}</title><link rel="stylesheet" href="style.css"/></head>\n'
-               f"<body>\n{body}\n</body>\n</html>\n")
+               + ('<body class="illus">' if f["kind"] == "illus" else "<body>")
+               + f"\n{body}\n</body>\n</html>\n")
         (oebps / f["name"]).write_text(doc, encoding="utf-8")
-        manifest.append(f'<item id="p{k}" href="{f["name"]}" media-type="application/xhtml+xml"/>')
+        svg = ' properties="svg"' if f["kind"] == "illus" and "<svg" in body else ""
+        manifest.append(f'<item id="p{k}" href="{f["name"]}" media-type="application/xhtml+xml"{svg}/>')
         props = f' properties="{f["spread"]}"' if f["kind"] == "illus" and f.get("spread") else ""
         spine.append(f'<itemref idref="p{k}"{props}/>')
     for n, path in enumerate(sorted(manifest_imgs)):

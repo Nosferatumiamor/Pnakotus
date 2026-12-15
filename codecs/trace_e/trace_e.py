@@ -141,29 +141,57 @@ def _load_trace_i_module():
     return mod
 
 
-def _tracei_compress_file(img_path: Path, work: Path, mode: str) -> tuple[bytes, str]:
-    """Compresse une image via TRACE-I. Retourne (payload, codec_tag)."""
-    if not TRACE_I_PY.is_file():
-        return img_path.read_bytes(), "store"
+# Niveaux de qualité des illustrations : les mêmes que TRACE-B (profil TRACE-I, pleine taille, lissage).
+# Le lissage (pensé pour les photos) efface le trait des dessins : jamais pour un livre.
+BOOK_LEVELS = {
+    "high_fidelity": ("high_fidelity", True,  False),   # archive : au plus près de l'original
+    "standard":      ("standard",      True,  False),   # HD : quasi identique, le réglage par défaut
+    "balanced":      ("standard",      False, False),   # fond codé à ×0,7
+    "compact":       ("compact",       False, False),
+    "aggressive":    ("aggressive",    False, False),
+    "low":           ("low",           False, False),
+}
+SMALL_IMAGE_PX = 350 * 350     # en dessous : image gardée telle quelle (logo, ornement), TRACE-I n'y gagne rien
+_ALPHA_MAGIC = b"PNKA"          # pnak + masque de transparence sans perte
 
+
+def _has_alpha(im: Image.Image) -> bool:
+    if "A" not in im.getbands() and not (im.mode == "P" and "transparency" in im.info):
+        return False
+    return im.convert("RGBA").getchannel("A").getextrema()[0] < 250
+
+
+def _tracei_compress_file(img_path: Path, work: Path, mode: str) -> tuple[bytes, str]:
+    """Compresse une image via TRACE-I, dans ce processus (modèle chargé une fois pour tout le livre).
+    Retourne (payload, codec_tag) : « pnak », ou « pnak_alpha » pour une image détourée (couleurs sur fond
+    blanc par TRACE-I + transparence d'origine en PNG sans perte, recollée au décodage)."""
+    import io
+
+    ti_mode, full, liss = BOOK_LEVELS.get(mode, BOOK_LEVELS["standard"])
     out_dir = work / f"ti_{img_path.stem}"
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        subprocess.run(
-            # pleine taille : les images de livres sont petites (couvertures avec du texte) ; réduites à
-            # ×0,7 comme une photo, le texte devenait illisible pour 1 à 2 Ko de gagnés
-            [str(TRACE_I_VENV), str(TRACE_I_PY), "encode", str(img_path),
-             "--mode", mode, "--out", str(out_dir), "--pleine-taille"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-            timeout=180,
-            check=False,
-        )
-        pnaks = list(out_dir.glob("*.pnak"))
-        if pnaks and pnaks[0].stat().st_size > 10:
-            return pnaks[0].read_bytes(), "pnak"
-    except Exception as exc:
+        ti = _load_trace_i_module()
+        src = img_path
+        alpha_png = b""
+        with Image.open(img_path) as im:
+            im.load()
+            if _has_alpha(im):
+                rgba = im.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, "white")
+                flat.paste(rgba, mask=rgba.getchannel("A"))
+                src = out_dir / f"{img_path.stem}_flat.png"
+                flat.save(src, "PNG")
+                buf = io.BytesIO()
+                rgba.getchannel("A").save(buf, "PNG", optimize=True)
+                alpha_png = buf.getvalue()
+        pnak = ti.encode(src, out_dir, ti_mode, notice_stem=img_path.stem, lissage=liss, pleine_taille=full)
+        data = Path(pnak).read_bytes()
+        if len(data) > 10:
+            if alpha_png:
+                return _ALPHA_MAGIC + len(data).to_bytes(4, "big") + data + alpha_png, "pnak_alpha"
+            return data, "pnak"
+    except Exception as exc:  # noqa: BLE001
         print(f"  ⚠  TRACE-I ({img_path.name}) : {exc}")
     raw = img_path.read_bytes()
     xz = _xz_compress(raw)
@@ -173,22 +201,66 @@ def _tracei_compress_file(img_path: Path, work: Path, mode: str) -> tuple[bytes,
 
 
 def _tracei_decompress_to_path(payload: bytes, work: Path, out_path: Path) -> None:
+    import io
+
     ti = _load_trace_i_module()
+    alpha = None
+    if payload[:4] == _ALPHA_MAGIC:
+        n = int.from_bytes(payload[4:8], "big")
+        alpha = Image.open(io.BytesIO(payload[8 + n:]))
+        alpha.load()
+        payload = payload[8:8 + n]
     tmp_pnak = work / f"_dec_{id(payload)}.pnak"
     tmp_pnak.write_bytes(payload)
     try:
         info = ti.load_pnak(tmp_pnak)
         img = ti.decode_full(info)       # taille d'origine, visages recollés au bon endroit
+        if alpha is not None:
+            img = img.convert("RGB").resize(alpha.size) if img.size != alpha.size else img.convert("RGB")
+            img.putalpha(alpha.convert("L"))
         out_path.parent.mkdir(parents=True, exist_ok=True)
         suf = out_path.suffix.lower()
         if suf in (".jpg", ".jpeg"):
             img.convert("RGB").save(out_path, "JPEG", quality=95)
         elif suf == ".webp":
             img.save(out_path, "WEBP", quality=95)
+        elif suf == ".gif":
+            img.save(out_path, "GIF")
+        elif suf == ".bmp":
+            img.convert("RGB").save(out_path, "BMP")
         else:
             img.save(out_path, "PNG")
     finally:
         tmp_pnak.unlink(missing_ok=True)
+
+
+def _cover_paths(root: Path, paths: list[str]) -> set[str]:
+    """Image(s) de couverture déclarées dans l'OPF (EPUB 2 : meta name="cover" ; EPUB 3 : cover-image)."""
+    import posixpath
+    import re
+
+    found: set[str] = set()
+    for opf in [p for p in paths if p.lower().endswith(".opf")]:
+        try:
+            txt = (root / opf).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        base = posixpath.dirname(opf)
+        items = {}
+        for tag in re.findall(r"<item\b[^>]*>", txt):
+            iid = re.search(r'\bid="([^"]+)"', tag)
+            href = re.search(r'\bhref="([^"]+)"', tag)
+            if href:
+                full = posixpath.normpath(posixpath.join(base, href.group(1)))
+                if iid:
+                    items[iid.group(1)] = full
+                if "cover-image" in tag:
+                    found.add(full)
+        for m in re.findall(r'<meta\b[^>]*name="cover"[^>]*>', txt):
+            c = re.search(r'content="([^"]+)"', m)
+            if c and c.group(1) in items:
+                found.add(items[c.group(1)])
+    return found & set(paths)
 
 
 def _classify_member(name: str, size: int) -> str:
@@ -253,10 +325,18 @@ def _compress_entry(
         return _xz_baseline(raw)
 
     if cat == "image_tracei":
+        try:
+            with Image.open(src_file) as im:
+                small = im.size[0] * im.size[1] < SMALL_IMAGE_PX
+        except Exception:  # noqa: BLE001
+            small = True
+        if small:                                   # logo, ornement : gardé tel quel, sans perte
+            xz = _xz_compress(raw)
+            return (xz, "xz") if len(xz) < len(raw) * 0.98 else (raw, "store")
         payload, tag = _tracei_compress_file(src_file, work, img_mode)
-        if tag == "pnak" and len(payload) < len(raw):
+        if tag in ("pnak", "pnak_alpha") and len(payload) < len(raw):
             print(f"  TRACE-I {src_file.name}: {len(raw)} -> {len(payload)} B")
-            return payload, "pnak"
+            return payload, tag
         xz = _xz_compress(raw)
         if len(xz) < len(raw):
             return xz, "xz"
@@ -279,6 +359,7 @@ def _payload_ext(codec: str) -> str:
     return {
         "xz": "xz",
         "pnak": "pnak",
+        "pnak_alpha": "pnak",
         "store": "raw",
     }.get(codec, "bin")
 
@@ -301,7 +382,7 @@ def _decompress_entry(
     if codec == "nacrith":
         raise RuntimeError(f"{orig_name} : notice encodée avec Nacrith, retiré de Pnakotus — décoder avec une "
                            "version antérieure")
-    if codec == "pnak":
+    if codec in ("pnak", "pnak_alpha"):
         _tracei_decompress_to_path(payload, work, out_path)
         return
     raise ValueError(f"Codec inconnu : {codec}")
@@ -330,18 +411,20 @@ def encode(
     members = _unpack_epub(source, work / "epub")
 
     compressed: dict[int, tuple[bytes, str]] = {}
+    covers = _cover_paths(work / "epub", [m["path"] for m in members])
 
     for i, meta in enumerate(members):
         rel = meta["path"]
         src_file = work / "epub" / rel
         category = _classify_member(rel, meta["size"])
-        raw = src_file.read_bytes()
 
+        # la couverture, première image vue et souvent porteuse de petit texte : toujours au niveau Archive
+        mode = "high_fidelity" if rel in covers and img_mode not in ("high_fidelity",) else img_mode
         payload, codec = _compress_entry(
             src_file,
             category,
             work,
-            img_mode=img_mode,
+            img_mode=mode,
         )
         compressed[i] = (payload, codec)
 
@@ -550,8 +633,8 @@ def main() -> None:
     p_enc.add_argument(
         "--img-mode",
         default="standard",
-        choices=["high_fidelity", "standard", "balanced", "compact", "aggressive"],
-        help="Profil TRACE-I pour images PNG/WebP",
+        choices=list(BOOK_LEVELS),
+        help="Qualité des illustrations (comme TRACE-B) : high_fidelity, standard (défaut), balanced…",
     )
 
     p_dec = sub.add_parser("decode", help=".epnak → EPUB ou PDF")
