@@ -1905,13 +1905,23 @@ function pagePdfDots(sheet, pitch, dot, title, detail, extra = "") {
   const ox = Math.round((PW - sheet.sw * pitch) / 2);
   const oy = TOP_PX;
   if (ox < 0 || oy + sheet.sh * pitch > PH) throw new Error("sheet does not fit the page");
-  const stride = Math.ceil(sheet.sw / 8);
-  const bits = new Uint8Array(stride * sheet.sh).fill(255);
+  // Image at the printer grid (DPI), each dot drawn as pitch x pitch pixels: an image at the dot rate (180 dpi)
+  // is enlarged by the viewer or the printer driver, which smooths it into grey blobs that no longer read.
+  const iw = sheet.sw * pitch, ih = sheet.sh * pitch;
+  const stride = Math.ceil(iw / 8);
+  const bits = new Uint8Array(stride * ih).fill(255);
   for (let y = 0; y < sheet.sh; y++)
-    for (let x = 0; x < sheet.sw; x++) if (sheet.dots[y * sheet.sw + x]) bits[y * stride + (x >> 3)] &= ~(128 >> (x & 7));
+    for (let x = 0; x < sheet.sw; x++) {
+      if (!sheet.dots[y * sheet.sw + x]) continue;
+      for (let dy = 0; dy < pitch; dy++)
+        for (let dx = 0; dx < pitch; dx++) {
+          const X = x * pitch + dx;
+          bits[(y * pitch + dy) * stride + (X >> 3)] &= ~(128 >> (X & 7));
+        }
+    }
   const pt = (px) => (px / DPI * 72).toFixed(4);
-  const place = `${pt(sheet.sw * pitch)} 0 0 ${pt(sheet.sh * pitch)} ${pt(ox)} ${pt(PH - oy - sheet.sh * pitch)} cm`;
-  return pdfWith(bits, sheet.sw, sheet.sh, place, title, detail, extra);
+  const place = `${pt(iw)} 0 0 ${pt(ih)} ${pt(ox)} ${pt(PH - oy - ih)} cm`;
+  return pdfWith(bits, iw, ih, place, title, detail, extra);
 }
 function pagePdf(raster, title, detail, extra = "") {
   const wpt = (PW / DPI * 72).toFixed(4);

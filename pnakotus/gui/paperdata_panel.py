@@ -737,8 +737,15 @@ class PaperDataPanel(QWidget):
                 if i:
                     printer.newPage()
                 img = QImage(str(path))
-                # la page fait exactement 210 × 297 mm à 360 dpi : elle remplit le papier, rien n'est réduit
-                painter.drawImage(printer.paperRect(QPrinter.Unit.DevicePixel), img)
+                # La page fait exactement 210 × 297 mm à 360 dpi. Pnakotus l'agrandit lui-même à la résolution de
+                # l'imprimante, au plus proche et en noir et blanc pur, puis la pose pixel pour pixel : laissé au
+                # pilote, l'agrandissement est lissé en gris puis tramé, et les points bavent jusqu'à être illisibles.
+                rect = printer.paperRect(QPrinter.Unit.DevicePixel).toRect()
+                dev = img.scaled(rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio,
+                                 Qt.TransformationMode.FastTransformation)
+                dev = dev.convertToFormat(QImage.Format.Format_Mono, Qt.ImageConversionFlag.ThresholdDither)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                painter.drawImage(rect.topLeft(), dev)
         finally:
             painter.end()
         return True
