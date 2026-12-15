@@ -8,6 +8,7 @@ Paper Data (pages PDF à imprimer à 100 %, scans en gris 600 dpi), sur toutes l
 from __future__ import annotations
 
 from pnakotus.i18n import tr
+from pnakotus.gui.file_check_table import FileCheckTable
 
 import json
 from pathlib import Path
@@ -121,31 +122,6 @@ class PaperQueueTable(QTableWidget):
         drag.exec(Qt.DropAction.CopyAction)
 
 
-class ScanDropList(QListWidget):
-    """Scans à relire — glisser-déposer des images ou PDF de scanner."""
-
-    files_dropped = Signal(list)
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-
-    def dragMoveEvent(self, event) -> None:
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-
-    def dropEvent(self, event: QDropEvent) -> None:
-        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
-        if paths:
-            self.files_dropped.emit(paths)
-        event.acceptProposedAction()
-
-
 class _WiaScan(QThread):
     """Numérisation par le script WIA (pnakotus/paperdata/wia_scan.ps1), hors du fil de l'interface."""
 
@@ -183,6 +159,8 @@ class _WiaScan(QThread):
 class PaperDataPanel(QWidget):
     log = Signal(str, str)
     send_to_archive = Signal(list)
+    decode_here = Signal(list)
+    send_to_decode = Signal(list)
     pagination_changed = Signal(int, int, int, int)
 
     def __init__(self) -> None:
@@ -295,6 +273,7 @@ class PaperDataPanel(QWidget):
         hdr.setSectionResizeMode(_COL_NAME, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(_COL_REMOVE, QHeaderView.ResizeMode.Fixed)
         self.inbox_table.setColumnWidth(_COL_REMOVE, 28)
+        self.inbox_table.setColumnHidden(_COL_DONE, True)     # « Terminé » ne parlait à personne : la colonne Pages dit déjà où c'est imprimé
         self.inbox_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.inbox_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.inbox_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -349,13 +328,23 @@ class PaperDataPanel(QWidget):
         self.btn_pdf = QPushButton("PDF")
         self.btn_pdf.setObjectName("paperSecondary")
         self.btn_pdf.setToolTip(tr("Écrire les pages cochées dans un seul PDF (à imprimer plus tard, à 100 %)"))
-        self.btn_pdf.clicked.connect(self._export_pdf)
+        self.btn_pdf.clicked.connect(self._pdf_clicked)
+        self._pdf_for_scans = False          # True quand des scans sont choisis : le bouton les réunit en PDF
         row.addWidget(self.btn_pdf, stretch=1)
         self.cb_pdf_too = QCheckBox(tr("PDF aussi à l'impression"))
         self.cb_pdf_too.setChecked(bool(self._settings.get("pdf_too", True)))
         self.cb_pdf_too.setToolTip(tr("Garder un PDF des pages imprimées, pour les réimprimer"))
         self.cb_pdf_too.toggled.connect(self._on_settings_changed)
-        row.addWidget(self.cb_pdf_too, stretch=2)
+        pdf_col = QVBoxLayout()
+        pdf_col.setSpacing(2)
+        pdf_col.addWidget(self.cb_pdf_too)
+        self.cb_pdf_scan = QCheckBox(tr("PDF au scan"))
+        self.cb_pdf_scan.setChecked(bool(self._settings.get("pdf_scan", False)))
+        self.cb_pdf_scan.setToolTip(tr("Coché : chaque feuille scannée est gardée, en PDF (plus léger que l'image brute).\n"
+                                       "Décoché : les scans ne sont pas conservés (effacés une fois relus en entier)."))
+        self.cb_pdf_scan.toggled.connect(self._on_settings_changed)
+        pdf_col.addWidget(self.cb_pdf_scan)
+        row.addLayout(pdf_col, stretch=2)
         lay.addLayout(row)
         lay.addSpacing(10)
 
@@ -403,6 +392,8 @@ class PaperDataPanel(QWidget):
         lay.addWidget(print_box)
         lay.addStretch(1)
         self.block_map = self.preview.block_map      # la carte des blocs vit dans l'aperçu (mode scan)
+        self.preview.decode_requested.connect(self.decode_here)
+        self.preview.send_decode_requested.connect(self.send_to_decode)
 
         lay = QVBoxLayout(restore_host)          # RESTORE : sous PRINT, dans la colonne de gauche
         lay.setContentsMargins(4, 0, 2, 4)
@@ -416,23 +407,29 @@ class PaperDataPanel(QWidget):
         hint.setObjectName("paperHint")
         hint.setWordWrap(True)
         rlay.addWidget(hint)
-        self.scan_list = ScanDropList()
+        self.scan_list = FileCheckTable(accept_drops=True)
         self.scan_list.setMinimumHeight(90)
+        self.scan_list.setToolTip(tr("Cochez ou surlignez des scans ; sans choix, RESTORE relit toute la liste"))
         self.scan_list.files_dropped.connect(self.add_scans)
         self.scan_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.scan_list.customContextMenuRequested.connect(self._scan_menu)
-        self.scan_list.itemSelectionChanged.connect(self.refresh_status)
+        self.scan_list.itemSelectionChanged.connect(self._sync_pdf_button)
+        self.scan_list.itemChanged.connect(lambda _i: self._sync_pdf_button())
         rlay.addWidget(self.scan_list, stretch=1)
         srow = QHBoxLayout()
         for label, slot in (
             (tr("Add scans…"), self._pick_scans),
             (tr("Remove"), self._remove_selected_scans),
-            (tr("Clear"), self.scan_list.clear),
+            (tr("Clear"), self.scan_list.clear_files),
+            (tr("Open folder"), self._reveal_scans),
         ):
             btn = QPushButton(label)
             btn.setObjectName("paperSecondary")
             btn.clicked.connect(slot)
             srow.addWidget(btn)
+        srow.addStretch(1)
+        rlay.addLayout(srow)
+        srow = QHBoxLayout()
         srow.addStretch(1)
         self.combo_effort = QComboBox()
         for key, label in _EFFORTS:
@@ -486,22 +483,74 @@ class PaperDataPanel(QWidget):
         return added
 
     def add_scans(self, paths: list[str]) -> None:
-        known = {self.scan_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.scan_list.count())}
         for raw in paths:
             p = Path(raw)
             if not p.is_file() or not is_scan(p):
                 self.log.emit("warn", tr('Pas une image de scan : {0}').format(p.name))
                 continue
-            key = str(p.resolve())
-            if key in known:
-                continue
-            known.add(key)
             n = _page_count(p)
-            item = QListWidgetItem(f"{p.name}  ({_fmt_size(p.stat().st_size)}" + (f", {n} pages)" if n > 1 else ")"))
-            item.setData(Qt.ItemDataRole.UserRole, key)
-            item.setToolTip(key)
-            self.scan_list.addItem(item)
+            self.scan_list.add_file(p, tr("{0} pages").format(n) if n > 1 else "")
         self.refresh_status()
+
+    def _drop_scans(self, scans: list[Path]) -> None:
+        """Relecture complète et vérifiée : les scans faits par le bouton SCAN (dans paper_scans) ne servent plus."""
+        home = PAPERDATA_SCANS.resolve()
+        gone = []
+        for p in scans:
+            p = Path(p)
+            try:
+                if p.resolve().parent == home and p.name.startswith("scan-") and p.is_file():
+                    p.unlink()
+                    gone.append(p)
+            except OSError:
+                pass
+        if gone:
+            self.scan_list.remove_paths([g.resolve() for g in gone])
+            self.log.emit("info", tr("{0} scan(s) effacé(s) : relecture complète, plus utiles").format(len(gone)))
+            self.refresh_status()
+
+    def _scan_to_pdf(self, bmp: Path) -> Path:
+        """PDF au scan : la feuille gardée en PDF (image sans perte, à sa taille A4), l'image brute effacée."""
+        import fitz
+
+        pdf = bmp.with_suffix(".pdf")
+        try:
+            with fitz.open(bmp) as img, fitz.open("pdf", img.convert_to_pdf()) as one:
+                one.save(pdf, deflate=True, garbage=3)
+            bmp.unlink()
+            return pdf
+        except Exception as e:  # noqa: BLE001
+            self.log.emit("warn", tr('PDF au scan impossible ({0}) : image gardée telle quelle').format(e))
+            return bmp
+
+    def _sync_pdf_button(self) -> None:
+        """Des scans choisis : le bouton PDF s'allume et les réunit en un PDF ; sinon il sert aux pages de PRINT."""
+        for_scans = bool(self.scan_list.selected_paths() or self.scan_list.checked_paths())
+        if for_scans == self._pdf_for_scans:
+            self.refresh_status()
+            return
+        self._pdf_for_scans = for_scans
+        self.btn_pdf.setObjectName("paperPrimary" if for_scans else "paperSecondary")
+        self.btn_pdf.setToolTip(tr("Réunir les scans choisis dans un seul PDF") if for_scans
+                                else tr("Écrire les pages cochées dans un seul PDF (à imprimer plus tard, à 100 %)"))
+        self.btn_pdf.style().unpolish(self.btn_pdf)
+        self.btn_pdf.style().polish(self.btn_pdf)
+        self.refresh_status()
+
+    def _pdf_clicked(self) -> None:
+        if self._pdf_for_scans:
+            self._scans_to_pdf(self.scan_list.checked_paths() or self.scan_list.selected_paths())
+        else:
+            self._export_pdf()
+
+    def _reveal_scans(self) -> None:
+        """Le scan surligné dans l'Explorateur, sinon le dossier des scans (les scans sont lourds : on les efface de là)."""
+        from pnakotus.gui.fs_reveal import reveal_path_in_explorer
+
+        sel = self.scan_list.selected_paths() or self.scan_list.checked_paths()
+        target = sel[0] if sel and sel[0].exists() else PAPERDATA_SCANS
+        PAPERDATA_SCANS.mkdir(parents=True, exist_ok=True)
+        reveal_path_in_explorer(target)
 
     def mount_console(self, console_wrap: QWidget) -> None:
         console_wrap.setParent(None)
@@ -528,7 +577,7 @@ class PaperDataPanel(QWidget):
         self.btn_print.setEnabled(reason is None and not busy and self._preview_ready() is not None
                                   and bool(self.preview.selected_pages()))
         self.btn_restore.setEnabled(reason is None and not busy and self.scan_list.count() > 0)
-        self.btn_pdf.setEnabled(self.btn_print.isEnabled())
+        self.btn_pdf.setEnabled(self.btn_print.isEnabled() or (self._pdf_for_scans and not busy))
         self.btn_scan.setEnabled(not busy and not self._scanning())
         if reason:
             self.status_label.setText(reason)
@@ -853,8 +902,7 @@ class PaperDataPanel(QWidget):
             self.log.emit("ok", tr("{0} page(s) envoyée(s) à l'imprimante à 100 %").format(len(pages)))
 
     def _selected_scans(self) -> list[Path]:
-        items = self.scan_list.selectedItems() or [self.scan_list.item(i) for i in range(self.scan_list.count())]
-        return [Path(i.data(Qt.ItemDataRole.UserRole)) for i in items]
+        return self.scan_list.target_paths()
 
     def _scans_to_pdf(self, scans: list[Path]) -> None:
         """Planches déjà scannées ou importées (images, PDF, multipages) réunies dans un seul PDF."""
@@ -911,6 +959,8 @@ class PaperDataPanel(QWidget):
     def _on_scanned(self, ok: bool, dest: str, msg: str) -> None:
         self.btn_scan.setText("SCAN")
         if ok:
+            if self.cb_pdf_scan.isChecked():
+                dest = str(self._scan_to_pdf(Path(dest)))
             self.add_scans([dest])
             self.log.emit("ok", tr('Feuille numérisée → {0}').format(Path(dest).name))
         else:
@@ -933,15 +983,14 @@ class PaperDataPanel(QWidget):
             self.add_scans(paths)
 
     def _remove_selected_scans(self) -> None:
-        for item in self.scan_list.selectedItems():
-            self.scan_list.takeItem(self.scan_list.row(item))
+        self.scan_list.remove_paths(self.scan_list.checked_paths() or self.scan_list.selected_paths())
         self.refresh_status()
 
     def _start_restore(self, effort: str, scans: list[Path] | None = None) -> None:
         if self._busy():
             return
         if scans is None:
-            scans = [Path(self.scan_list.item(i).data(Qt.ItemDataRole.UserRole)) for i in range(self.scan_list.count())]
+            scans = self.scan_list.all_paths()
         if not scans:
             self.log.emit("warn", tr("Aucun scan à relire"))
             return
@@ -977,6 +1026,8 @@ class PaperDataPanel(QWidget):
                 self.log.emit("info", f"  {n}")
             self._last_restore_dir = out_dir
             self.preview.show_restored(out_dir, list(unpacked or []))   # Open / Open folder dans l'aperçu
+            if not self.cb_pdf_scan.isChecked() and all(f.get("crcOk") for f in result.get("files", [])):
+                self._drop_scans(self._restore_scans)
             sets = result.get("sets", [])
             if len(sets) > 1:
                 self.log.emit("info", tr('{0} impressions différentes dans ces scans : un dossier print-XXXX chacune').format(len(sets)))
@@ -1009,6 +1060,8 @@ class PaperDataPanel(QWidget):
                 self._start_restore(nxt, self._restore_scans)
 
     def _on_restore_failed(self, msg: str) -> None:
+        self.block_map.grid.running = False
+        self.block_map.grid.update()
         self.block_map.report.setPlainText(tr('Échec de la relecture : {0}').format(msg))
         self.log.emit("err", tr('Paper Data : {0}').format(msg))
         if self._restore_dir is not None and self._restore_dir.is_dir() and not any(self._restore_dir.iterdir()):
@@ -1071,6 +1124,7 @@ class PaperDataPanel(QWidget):
             "bmp": self.cb_bmp.isChecked(),
             "label": self.edit_label.text().strip(),
             "pdf_too": self.cb_pdf_too.isChecked(),
+            "pdf_scan": self.cb_pdf_scan.isChecked() if hasattr(self, "cb_pdf_scan") else False,
         }
         try:
             _SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)

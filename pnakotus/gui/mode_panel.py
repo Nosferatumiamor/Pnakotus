@@ -139,6 +139,7 @@ STATE_COLORS = {
 
 CHOICE_ROW_BG = QColor("#351818")
 DONE_ROW_BG = QColor("#17301f")       # fichier traité : reste dans la liste, teinté vert
+FRESH_ROW_BG = QColor("#4d4210")      # tout juste envoyé depuis une autre page : jaune jusqu'au premier clic
 CHILD_ROW_BG = QColor("#262626")
 CHILD_ROW_BG_ALT = QColor("#2e2e2e")
 SEL_ROW_BG = "#231f42"
@@ -197,6 +198,7 @@ class ModePanel(QWidget):
         self._selected_id: int | None = None
         self._busy = False
         self._building = False
+        self._fresh_ids: set[int] = set()
         self._encode_cols = queue_mode == MODE_ENCODE
         self._queue_snapshot: tuple | None = None
         self._pinned_selection: list[int] = []
@@ -385,6 +387,7 @@ class ModePanel(QWidget):
                 self.table.setColumnHidden(col, True)
         self.table.itemSelectionChanged.connect(self._on_select)
         self.table.cellClicked.connect(self._on_table_cell_clicked)
+        self.table.cellPressed.connect(lambda r, _c: self._unfresh_row(r))
         self.table.files_dropped.connect(self._on_drop)
         self.table.cellDoubleClicked.connect(self._on_double_click)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1795,6 +1798,8 @@ class ModePanel(QWidget):
 
         if is_choice:
             bg = CHOICE_ROW_BG
+        elif f.get("id") is not None and int(f["id"]) in self._fresh_ids:
+            bg = FRESH_ROW_BG
         elif f.get("state") == "done" and f.get("entry_kind") != ENTRY_FOLDER:
             bg = DONE_ROW_BG
         elif is_child:
@@ -1862,8 +1867,31 @@ class ModePanel(QWidget):
             return list(selected)
         return [file_id]
 
+    def mark_fresh(self, paths: list) -> None:
+        """Lignes des fichiers tout juste envoyés ici : surlignées en jaune jusqu'à ce qu'on clique dessus."""
+        wanted = {str(Path(p).resolve()).lower() for p in paths}
+        for f in list_files(self.queue_mode):
+            raw = f.get("full_path") or str(Path(f.get("path", "")) / f.get("name", ""))
+            try:
+                key = str(Path(raw).resolve()).lower()
+            except OSError:
+                continue
+            if key in wanted and f.get("id") is not None:
+                self._fresh_ids.add(int(f["id"]))
+        self._queue_snapshot = None
+        self.refresh()
+
+    def _unfresh_row(self, row: int) -> None:
+        fid = self._row_file_id(row)
+        if fid is not None and fid in self._fresh_ids:
+            self._fresh_ids.discard(fid)
+            f = self._row_file_at(row)
+            if f is not None:
+                self._apply_row_bg(row, f)
+
     def _on_table_cell_clicked(self, row: int, col: int) -> None:
         """Colonnes texte (chemin, état, taille…) : pas de widget, le clic doit sélectionner la ligne."""
+        self._unfresh_row(row)
         if self.table.cellWidget(row, col) is not None:
             return
         self._row_select(row, QApplication.keyboardModifiers())

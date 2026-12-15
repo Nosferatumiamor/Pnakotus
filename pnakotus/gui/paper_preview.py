@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from pnakotus.gui.block_map import BlockMapView
+from pnakotus.gui.file_check_table import FileCheckTable
 from pnakotus.gui.compare_view import CompareView, load_image, open_overlay
 
 MODE_PAGES, MODE_SCAN = 0, 1
@@ -51,6 +52,8 @@ def _on_a4(img):
 
 class PaperPreview(QWidget):
     selection_changed = Signal()
+    decode_requested = Signal(list)          # notices restaurées à décoder ici (aperçu à droite)
+    send_decode_requested = Signal(list)     # notices restaurées à mettre dans l'onglet DECODE
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -143,21 +146,39 @@ class PaperPreview(QWidget):
         self.restored_label = QLabel(tr("FICHIERS RESTAURÉS"))
         self.restored_label.setObjectName("sectionTitle")
         rh.addWidget(self.restored_label, stretch=1)
+        self.btn_decode = QPushButton(tr("Decode"))
+        self.btn_decode.setToolTip(tr("Décoder ici les notices cochées (ou surlignées) et voir le résultat à droite"))
+        self.btn_decode.clicked.connect(lambda: self._emit_targets(self.decode_requested))
+        self.btn_send_decode = QPushButton(tr("Send to decode"))
+        self.btn_send_decode.setToolTip(tr("Mettre les notices cochées (ou surlignées) dans l'onglet DECODE"))
+        self.btn_send_decode.clicked.connect(lambda: self._emit_targets(self.send_decode_requested))
         self.btn_open_file = QPushButton(tr("Open"))
-        self.btn_open_file.setObjectName("paperSecondary")
         self.btn_open_file.clicked.connect(self._open_restored)
         self.btn_open_dir = QPushButton(tr("Open folder"))
-        self.btn_open_dir.setObjectName("paperSecondary")
         self.btn_open_dir.clicked.connect(self._reveal_restored)
-        for b in (self.btn_open_file, self.btn_open_dir):
+        for b in (self.btn_decode, self.btn_send_decode, self.btn_open_file, self.btn_open_dir):
+            b.setObjectName("paperSecondary")
             b.setEnabled(False)
             rh.addWidget(b)
         rl.addLayout(rh)
-        self.restored = QListWidget()
-        self.restored.setToolTip(tr("Double-clic : ouvrir le fichier"))
-        self.restored.itemDoubleClicked.connect(lambda _i: self._open_restored())
-        self.restored.currentRowChanged.connect(lambda r: self.btn_open_file.setEnabled(r >= 0))
-        rl.addWidget(self.restored, stretch=1)
+        body = QHBoxLayout()
+        body.setSpacing(6)
+        self.restored = FileCheckTable()
+        self.restored.setToolTip(tr("Double-clic : ouvrir le fichier · clic droit : décoder, envoyer vers DECODE"))
+        self.restored.file_activated.connect(lambda _p: self._open_restored())
+        self.restored.itemSelectionChanged.connect(self._on_restored_selection)
+        self.restored.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.restored.customContextMenuRequested.connect(self._restored_menu)
+        body.addWidget(self.restored, stretch=3)
+        self.decoded_view = QLabel(tr("Decode : l'aperçu s'affiche ici"))
+        self.decoded_view.setObjectName("paperHint")
+        self.decoded_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.decoded_view.setWordWrap(True)
+        self.decoded_view.setMinimumWidth(150)
+        self.decoded_view.setStyleSheet("background:#161616; border:1px solid #2a2a2a;")
+        body.addWidget(self.decoded_view, stretch=2)
+        rl.addLayout(body, stretch=1)
+        self._decoded: dict[str, Path] = {}       # notice → fichier décodé (aperçu)
         sl.addWidget(rest, stretch=2)
         self._restored_dir: Path | None = None
         self.stack.addWidget(scan)
@@ -230,34 +251,85 @@ class PaperPreview(QWidget):
     def start_scan(self, scans: list[Path]) -> None:
         self.set_mode(MODE_SCAN)
         self.block_map.start(len(scans))
-        self.restored.clear()
+        self.restored.clear_files()
         self._restored_dir = None
         self.restored_label.setText(tr("FICHIERS RESTAURÉS — lecture en cours…"))
-        for b in (self.btn_open_file, self.btn_open_dir):
+        for b in (self.btn_decode, self.btn_send_decode, self.btn_open_file, self.btn_open_dir):
             b.setEnabled(False)
+        self._show_decoded(None)
 
     def show_restored(self, out_dir: Path | None, files: list[Path]) -> None:
         self._restored_dir = out_dir if out_dir is not None and out_dir.is_dir() else None
-        self.restored.clear()
+        self.restored.clear_files()
         for f in files:
-            it = QListWidgetItem(f"{f.name}   ({_size(f)})")
-            it.setData(Qt.ItemDataRole.UserRole, str(f))
-            it.setToolTip(str(f))
-            self.restored.addItem(it)
+            self.restored.add_file(f)
         self.restored_label.setText(tr('FICHIERS RESTAURÉS ({0})').format(len(files)) if files else tr("FICHIERS RESTAURÉS — aucun"))
         if files:
-            self.restored.setCurrentRow(0)
+            self.restored.selectRow(0)
         self.btn_open_dir.setEnabled(self._restored_dir is not None)
+        for b in (self.btn_decode, self.btn_send_decode):
+            b.setEnabled(bool(files))
+        self._on_restored_selection()
 
     def _current_restored(self) -> Path | None:
-        it = self.restored.currentItem()
-        return Path(it.data(Qt.ItemDataRole.UserRole)) if it is not None else None
+        sel = self.restored.selected_paths()
+        return sel[0] if sel else self.restored.current_path()
+
+    def _emit_targets(self, signal) -> None:
+        paths = self.restored.checked_paths() or self.restored.selected_paths()
+        if paths:
+            signal.emit([str(p) for p in paths])
+
+    def _restored_menu(self, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+
+        if self.restored.itemAt(pos) is None:
+            return
+        n = len(self.restored.checked_paths() or self.restored.selected_paths())
+        menu = QMenu(self)
+        menu.addAction(tr("Decode ({0})").format(n), lambda: self._emit_targets(self.decode_requested))
+        menu.addAction(tr("Send to decode ({0})").format(n), lambda: self._emit_targets(self.send_decode_requested))
+        menu.addSeparator()
+        menu.addAction(tr("Open"), self._open_restored)
+        menu.addAction(tr("Show in folder"), self._reveal_restored)
+        menu.exec(self.restored.viewport().mapToGlobal(pos))
+
+    def _on_restored_selection(self) -> None:
+        p = self._current_restored()
+        self.btn_open_file.setEnabled(p is not None)
+        self._show_decoded(self._decoded.get(str(p)) if p is not None else None, pending=p is not None)
+
+    def show_decoded(self, outputs: dict) -> None:
+        """Résultats de Decode : {notice: fichier décodé}. L'aperçu montre celui de la ligne surlignée."""
+        for notice, out in outputs.items():
+            self._decoded[str(Path(notice).resolve())] = Path(out)
+        self._on_restored_selection()
+
+    def _show_decoded(self, out: Path | None, pending: bool = False) -> None:
+        v = self.decoded_view
+        v.setPixmap(QPixmap())
+        if out is None:
+            v.setText(tr("Decode : l'aperçu s'affiche ici") if pending or not self.restored.count() else "")
+            return
+        if out.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}:
+            img = load_image(out, max_side=900)
+            if img is not None:
+                pix = QPixmap.fromImage(img).scaled(max(60, v.width() - 8), max(60, v.height() - 8),
+                                                    Qt.AspectRatioMode.KeepAspectRatio,
+                                                    Qt.TransformationMode.SmoothTransformation)
+                v.setPixmap(pix)
+                v.setToolTip(str(out))
+                return
+        v.setText(tr("Décodé : {0}\n(Open pour l'ouvrir)").format(out.name))
+        v.setToolTip(str(out))
 
     def _open_restored(self) -> None:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
         p = self._current_restored()
+        if p is not None and str(p) in self._decoded and self._decoded[str(p)].exists():
+            p = self._decoded[str(p)]                  # déjà décodé : on ouvre le résultat
         if p is not None and p.is_file():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
 

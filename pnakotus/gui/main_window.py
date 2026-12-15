@@ -344,6 +344,8 @@ class MainWindow(QMainWindow):
         self.encode_panel.send_to_paper.connect(self._send_to_paper)
         self.decode_panel.send_to_archive.connect(lambda p: self._quick_send("archive", p))
         self.paper_panel.send_to_archive.connect(lambda p: self._quick_send("archive", p))
+        self.paper_panel.send_to_decode.connect(self._send_to_decode)
+        self.paper_panel.decode_here.connect(self._decode_for_paper)
         self.decode_panel.send_to_paper.connect(self._send_to_paper)
         self.archive_panel.send_to_decode.connect(self._send_to_decode)
         self.archive_panel.send_to_paper.connect(self._send_to_paper)
@@ -873,6 +875,7 @@ class MainWindow(QMainWindow):
         added = add_paths(paths, mode=MODE_DECODE)
         self.decode_panel._queue_snapshot = None
         self.decode_panel.refresh()
+        self.decode_panel.mark_fresh(paths)
         self._select_tab(self.TAB_DECODE)
         n_new = len(added)
         n_skip = len(paths) - n_new
@@ -896,6 +899,51 @@ class MainWindow(QMainWindow):
                if f.get("id") is not None and f.get("state") != "work" and full(f) in wanted]
         if ids:
             self.decode_panel._start(ids, "selected")
+
+    def _decode_for_paper(self, paths: list) -> None:
+        """Decode depuis PAPER DATA : on reste sur la page ; le résultat s'affiche dans son aperçu à la fin du job."""
+        if not paths:
+            return
+        add_paths(paths, mode=MODE_DECODE)
+        self.decode_panel._queue_snapshot = None
+        self.decode_panel.refresh()
+        self.decode_panel.mark_fresh(paths)
+        self._glow_tab(self._btn_decode)
+        wanted = {str(Path(p).resolve()).lower(): p for p in paths}
+        rows = [f for f in list_files(MODE_DECODE) if f.get("id") is not None and self._row_key(f) in wanted]
+        done = {wanted[self._row_key(f)]: f.get("output_dir") for f in rows
+                if f.get("state") == "done" and f.get("output_dir") and Path(f["output_dir"]).is_file()}
+        if done:
+            self.paper_panel.preview.show_decoded(done)
+        todo = [int(f["id"]) for f in rows if f.get("state") not in ("work", "done")]
+        if not todo:
+            return
+        if self._worker and self._worker.isRunning():
+            self.log("info", tr("Un traitement est en cours : les notices attendent dans DECODE"))
+            return
+        self._paper_decode_wait = wanted
+        self.decode_panel._start(todo, "selected")
+
+    @staticmethod
+    def _row_key(f: dict) -> str:
+        raw = f.get("full_path") or str(Path(f.get("path", "")) / f.get("name", ""))
+        try:
+            return str(Path(raw).resolve()).lower()
+        except OSError:
+            return raw.lower()
+
+    def _paper_decode_finished(self) -> None:
+        wanted = getattr(self, "_paper_decode_wait", None)
+        if not wanted:
+            return
+        self._paper_decode_wait = None
+        out = {}
+        for f in list_files(MODE_DECODE):
+            k = self._row_key(f)
+            if k in wanted and f.get("state") == "done" and f.get("output_dir"):
+                out[wanted[k]] = f["output_dir"]
+        if out:
+            self.paper_panel.preview.show_decoded(out)
 
     def _on_codec_navigate(self, file_id: int) -> None:
         if self._stack_current() == self.encode_panel:
@@ -930,6 +978,7 @@ class MainWindow(QMainWindow):
             added = add_paths(paths, mode=MODE_DECODE)
             self.decode_panel._queue_snapshot = None
             self.decode_panel.refresh()
+            self.decode_panel.mark_fresh(paths)
             btn, name = self._btn_decode, "DECODE"
         elif key == "archive":
             added = add_paths(paths, mode=MODE_ARCHIVE)
@@ -1406,6 +1455,8 @@ class MainWindow(QMainWindow):
         self._stop_live_progress()
         panel.set_busy(False)
         panel.refresh()
+        if panel is self.decode_panel:
+            self._paper_decode_finished()
         self.status_label.setText(tr("Prêt"))
         file_ids_done = list(self._job_file_ids)
         pnak_bytes = 0

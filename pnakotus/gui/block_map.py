@@ -16,7 +16,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QLabel, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 
 COLORS = {
-    "0": QColor("#0c0c0c"),   # pas encore lu
+    "0": QColor("#4a4a4a"),   # en attente (pas encore lu)
     "1": QColor("#3fbf6a"),   # lu
     "2": QColor("#f0a030"),   # lu par les passes lentes
     "3": QColor("#e24b4a"),   # illisible
@@ -34,6 +34,7 @@ class _Grid(QWidget):
         super().__init__(parent)
         self.pages: dict[int, str] = {}
         self.expected = 0
+        self.running = False      # pendant la relecture, un bloc pas encore lu reste « en attente », jamais rouge
         self.setMinimumHeight(60)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -65,7 +66,7 @@ class _Grid(QWidget):
                 for j, s in enumerate(states):
                     r, c = divmod(j, cols)
                     p.fillRect(QRectF(box.x() + c * cw, box.y() + r * ch, cw - pad, ch - pad),
-                               COLORS.get(s, COLORS["0"]))
+                               COLORS["0"] if self.running and s == "3" else COLORS.get(s, COLORS["0"]))
             else:
                 p.fillRect(box, COLORS["0"])
             y += avail_h + gap
@@ -98,6 +99,7 @@ class BlockMapView(QWidget):
     def start(self, n_scans: int) -> None:
         self.grid.pages = {}
         self.grid.expected = n_scans
+        self.grid.running = True
         self.report.setPlainText(tr("Lecture en cours…"))
         self.grid.update()
 
@@ -115,6 +117,7 @@ class BlockMapView(QWidget):
 
     def finish(self, result: dict) -> None:
         sheets = result.get("sheets", [])
+        self.grid.running = False         # verdict final : ce qui n'a pas été lu passe en rouge
         self.grid.expected = len(sheets) or self.grid.expected
         for i, s in enumerate(sheets):     # pages jamais lues : tout en rouge
             if i not in self.grid.pages and s.get("blocks"):
