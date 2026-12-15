@@ -1093,7 +1093,15 @@ class MainWindow(QMainWindow):
         self.console.append(f'<span style="color:{c}">{safe}</span>')
         sb = self.console.verticalScrollBar()
         sb.setValue(sb.maximum())
-        QApplication.processEvents()
+        # rafraîchir l'affichage, mais jamais en cascade : processEvents livrait la ligne suivante, qui
+        # rappelait log(), etc. Un codec qui écrit des centaines de lignes d'un coup (T-rex : extraction des
+        # images) empilait les appels jusqu'au débordement de pile, et Pnakotus fermait.
+        if not getattr(self, "_in_log_refresh", False):
+            self._in_log_refresh = True
+            try:
+                QApplication.processEvents()
+            finally:
+                self._in_log_refresh = False
 
     def _on_archive_preview_progress(self, done: int, total: int) -> None:
         total = max(1, total)
